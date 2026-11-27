@@ -10,16 +10,19 @@ corr(object, reset = FALSE, threshold = 0)
 \item{object}{An object of class \code{"clsp"}.}
 
 \item{reset}{Logical, default = \code{FALSE}.
-If \code{TRUE}, forces recomputation of all diagnostic values.}
+If \code{TRUE}, forces recomputation of all diagnostic values (the
+values are recomputed for every fitted object, since R objects are not
+modified in place).}
 
 \item{threshold}{Numeric, default = \code{0}.
 If positive, limits the output to constraints with
-\eqn{\mathrm{RMSA}_i \ge \text{threshold}}.}
+\eqn{\mathrm{RMSA}_i \ge \text{threshold}}. A single finite number
+(else a \code{clspError}).}
 }
 \value{
 A named list containing per-row diagnostic values:
 \describe{
-\item{constraint}{Numeric vector of constraint indices (1-based).}
+\item{constraint}{Integer vector of constraint indices (1-based).}
 \item{rmsa_i}{Numeric vector of \eqn{\mathrm{RMSA}_i} values.}
 \item{rmsa_dkappaC}{Numeric vector of \eqn{\Delta\kappa(C)} after
 deleting row i.}
@@ -35,6 +38,9 @@ deleting row i.}
 deleting row i.}
 \item{rmsa_dx}{Numeric vector of \eqn{\Delta \|x\|_2} or
 \eqn{\Delta \|x\|_F} after deleting row i.}
+\item{rmsa}{Total RMSA (R-specific; stored in the object in Python).}
+\item{failures}{Number of failed refits (\code{rmsa_failures} in
+Python).}
 }
 }
 \description{
@@ -56,4 +62,73 @@ of \eqn{\hat{z}}, \eqn{z}, and \eqn{x}.
 
 Additionally, it computes the total RMSA statistic across all rows,
 summarizing the overall angular alignment of the constraint block.
+
+Each deletion is followed by a refit with the fitted settings
+(\code{final}, \code{alpha}, \code{r}, \code{rcond}, \code{Z},
+\code{tolerance}, \code{iteration_limit}, \code{bounds},
+\code{slack_sign}, \code{scale}), i.e. \eqn{k} refits for \eqn{k}
+constraint rows. Warnings raised by the individual refits are suppressed;
+instead, refits whose Step 1 did not converge (neither
+\code{"converged"} nor \code{"bvls fallback"}) or whose Step 2 fell back
+to \code{zhat} are counted and reported by one summary warning with their
+count and reasons.
+}
+\examples{
+## AP (TM) 3 x 3 with known totals and five noisy known cells, x >= 0
+X     <- matrix(c(2, 1, 1,
+                  0, 3, 2,
+                  1, 2, 3), 3, byrow = TRUE)         # true table
+cells <- c(1, 3, 5, 7, 9)                           # known cells (row-major)
+b     <- c(rowSums(X), colSums(X),
+           as.vector(t(X))[cells] + c(0.2, -0.1, 0.1, 0, -0.2))
+model <- clsp(problem = "ap", m = 3, p = 3, M = diag(9)[cells, ], b = b,
+              bounds = c(0, NA))
+cr    <- corr(model)                                # one refit per C row
+round(cr$rmsa_i, 4)
+cr$rmsa
+
+# CMLS (RP) with three linear restrictions on beta, followed by diagnostics
+
+set.seed(42)
+
+# sample (dataset)
+k        <- 40L                                              # number of observations
+D        <- cbind(1, matrix(rnorm(2 * k), k))                # constant, regressors ~ N(0, 1)
+b_true   <- c(1.0, 0.7, 0.3)
+y        <- as.numeric(D \%*\% b_true) + 0.5 * rnorm(k)
+
+# model
+C        <- rbind(c(0, 1, 1),                                # beta_2 + beta_3 = 1
+                  c(1, 1, 0),                                # beta_1 + beta_2 = 1.7
+                  c(1, 1, 1))                                # beta_1 + beta_2 + beta_3 = 2
+b        <- c(1.0, 1.7, 2.0, y)
+model    <- clsp(problem = "cmls", C = C, M = D, b = b, alpha = 1)
+
+# results
+cat("beta hat:    ", round(as.numeric(model$x), 4), "\n")
+cat("C \%*\% beta hat:", round(as.numeric(C \%*\% model$x), 4), "\n")
+cat("x_lower:     ", round(as.numeric(model$x_lower), 4), "\n")
+cat("x_upper:     ", round(as.numeric(model$x_upper), 4), "\n")
+
+cat("Correlogram:\n")
+cr       <- corr(model)                                      # one refit per C row
+for (kw in names(cr)) cat(sprintf("  \%-13s", kw), round(cr[[kw]], 4), "\n")
+
+print(summary(model))
+
+for (cs in list(list("bootstrap, NRMSE         ", list()),
+                list("bootstrap, NRMSE_partial ", list(partial = TRUE)),
+                list("simulation, NRMSE_partial", list(partial = TRUE,
+                                                       simulate = TRUE)))) {
+  res    <- do.call(ttest, c(list(model, sample_size = 50, seed = 42), cs[[2]]))
+  cat(sprintf("\%s: nrmse = \%.4f, mean_null = \%.4f, p_two_sided = \%.4g\n",
+              cs[[1]], res$nrmse, res$mean_null, res$p_two_sided))
+}
+
+cat("rows with RMSA_i >= 0.7:", corr(model, threshold = 0.7)$constraint, "\n")
+res      <- ttest(model, sample_size = 50, seed = 42, partial = TRUE,
+                  simulate = TRUE, distribution = "laplace")
+cat(sprintf("simulation (Laplace), NRMSE_partial: mean_null = \%.4f, p_two_sided = \%.4g\n",
+            res$mean_null, res$p_two_sided))
+
 }

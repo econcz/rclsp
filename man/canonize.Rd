@@ -33,26 +33,35 @@ construction. One of:
 \item{C, S, M}{Numeric matrix or \code{NULL}. Blocks of the constraint
 matrix \eqn{A = [C | S; M | Q]}. If \code{C} and/or \code{M} are
 provided, the matrix A is constructed accordingly. If both are
-\code{NULL} and A is not yet defined, an error is raised.}
+\code{NULL}, an error is raised.}
 
 \item{Q}{Numeric matrix or \code{NULL}. Externally supplied residual slack
-matrix used to adjust inequality constraints in M. Required only when
-\eqn{r > 1}. Encodes the sign pattern of residuals from the previous
-iteration and is used to construct the \eqn{[C | S; M | Q]} canonical
-form. Defaults to a conformable zero matrix on the first iteration.}
+matrix of the model rows. Encodes the sign pattern of the residuals of a
+previous iteration and is used to construct the \eqn{[C | S; M | Q]}
+canonical form. Defaults to an empty (zero-column) block; for
+\eqn{r > 1}, \code{\link{clsp}} builds it internally. Must have as
+many rows as \code{M} (else a \code{clspError}).}
 
 \item{b}{Numeric vector or \code{NULL}. Right-hand side vector. Must have
-as many rows as \eqn{A}. Required.}
+as many rows as \eqn{A}. Required. \code{b} and the blocks \code{C},
+\code{S}, \code{M} and \code{Q} must be finite; this and the number of
+rows are checked here, also if \code{canonize} is called directly (else
+a \code{clspError}).}
 
 \item{m, p}{Integer or \code{NULL}. Dimensions of
 \eqn{X \in \mathbb{R}^{m \times p}}, relevant for allocation problems
-('ap').}
+('ap'). In other problems, they only set the shape of \code{x}: their
+product (or \code{m} or \code{p} alone, a divisor) must match the
+number of columns of \code{C} and \code{M} (else a \code{clspError}).}
 
 \item{i, j}{Integer, default = \code{1}. Grouping sizes for row and column
 sum constraints in AP problems.}
 
-\item{zero_diagonal}{Logical, default = \code{FALSE}. If \code{TRUE},
-enforces structural zero diagonals via identity truncation.}
+\item{zero_diagonal}{Logical, default = \code{FALSE}. If \code{TRUE}, adds
+soft model rows \eqn{x_{kk} = 0} for the diagonal of X in AP problems
+(exact zeros via equal bounds, lo = hi = 0). The rows are appended to M
+without merging: a known diagonal cell in M and its row
+\eqn{x_{kk} = 0} are both fitted in least squares.}
 }
 \value{
 An updated object of class \code{"clsp"}.
@@ -61,21 +70,39 @@ An updated object of class \code{"clsp"}.
 This method assembles the constraint matrix A from user-supplied or
 internally generated components — C, S, M, and Q — and assigns the
 corresponding right-hand side vector b. It is a required pre-step before
-solving a Convex Least Squares Programming (CLSP) problem.
+solving a Convex Least Squares Programming (CLSP) problem and is called by
+\code{\link{clsp}}.
 }
 \details{
 Depending on the specified problem type, it can generate allocation,
-tabular matrix, or modular constraints and enforce optional diagonal
-exclusions. All missing blocks are padded to ensure conformability.
+tabular matrix, or modular constraints and add optional soft model rows
+for a zero diagonal. All missing blocks are padded to ensure
+conformability.
 }
 \section{Attributes Set}{
 
 \describe{
 \item{\code{A}}{Numeric matrix. Canonical design matrix constructed from
 (C, S, M, Q).}
-\item{\code{C_idx}}{Integer vector of length 2 indicating the size of
-the C block.}
-\item{\code{b}}{Numeric vector. Conformable right-hand side vector.}
+\item{\code{A_base}}{Numeric matrix. The matrix A as constructed, reused
+by later solves (A without Q unless Q is supplied).}
+\item{\code{spec}}{List. Inputs of the fit specification (problem, C, S,
+M, m, p, i, j, zero_diagonal).}
+\item{\code{C_idx}}{Integer vector of length 2 indicating the size
+(rows, columns) of the C block.}
+\item{\code{S_idx}}{Integer vector of length 2 indicating the column
+range (first, last; 1-based, empty if last < first) of the S block.}
+\item{\code{b}}{Numeric matrix with one column. Conformable right-hand
+side vector.}
 }
 }
 
+\examples{
+## the canonical form of an AP (TM) problem: 3 x 3 table, x >= 0
+b     <- c(4, 5, 6,                                  # row sums
+           3, 6, 6)                                  # column sums
+model <- clsp(problem = "ap", b = b, m = 3, p = 3, bounds = c(0, NA))
+cf    <- canonize(model, problem = "ap", b = b, m = 3, p = 3)
+cf$A                                                 # row sums, then
+cf$C_idx                                             # column sums
+}

@@ -3,7 +3,7 @@
 \name{ttest}
 \alias{ttest}
 \title{Perform bootstrap or Monte Carlo t-tests on the NRMSE statistic from
-the CLSP estimator.}
+the CLSP estimator}
 \usage{
 ttest(
   object,
@@ -19,28 +19,40 @@ ttest(
 \item{object}{An object of class \code{"clsp"}.}
 
 \item{reset}{Logical, default = \code{FALSE}.
-If \code{TRUE}, forces recomputation of the NRMSE null distribution.}
+If \code{TRUE}, forces recomputation of the NRMSE null distribution (it
+is recomputed for every call, since R objects are not modified in
+place).}
 
 \item{sample_size}{Integer, default = \code{50}.
-Size of the Monte Carlo simulated sample under H0.}
+Size of the Monte Carlo simulated sample under H0 (a whole number
+\eqn{\ge 2}).}
 
 \item{seed}{Integer or \code{NULL}, default = \code{NULL}.
-Optional random seed to override the default.}
+Optional random seed to override the stored one (\code{123456789});
+the seed is set with \code{set.seed()} before sampling, and the state
+of the random number generator of the session is restored afterwards.}
 
-\item{distribution}{Function or \code{NULL}, default = \code{NULL}.
-Distribution for generating synthetic \code{b} vectors. One of:
-\code{rnorm}, \code{runif}, or a custom RNG function. Defaults to
-standard normal.}
+\item{distribution}{Function, character or \code{NULL},
+default = \code{NULL}.
+Distribution for generating synthetic \code{b} vectors: a function
+accepting one integer argument \code{n} (e.g. \code{rnorm}), or one of
+\code{"normal"}, \code{"uniform"} (on \eqn{[-1, 1]}) and
+\code{"laplace"} (standard). Defaults to standard normal. Used only if
+\code{simulate} is \code{TRUE}.}
 
 \item{partial}{Logical, default = \code{FALSE}.
 If \code{TRUE}, runs the t-test on the partial NRMSE: during simulation,
-the C-block entries are preserved and the M-block entries are simulated.}
+the C-block entries are preserved and the M-block entries are simulated;
+the bootstrap resamples the model-row residual
+\eqn{e_M = b_M - M x}. Without M rows, a warning is issued and the full
+NRMSE is used.}
 
 \item{simulate}{Logical, default = \code{FALSE}.
 If \code{TRUE}, performs a parametric Monte Carlo simulation by generating
-synthetic right-hand side vectors \code{b}. If \code{FALSE} (default),
-executes a nonparametric bootstrap procedure on residuals without
-re-estimation.}
+synthetic right-hand side vectors \code{b} (\code{sample_size} refits).
+Failed refits (Step 1 not converged, Step 2 fallback) are counted and
+reported by one summary warning. If \code{FALSE} (default), executes a
+nonparametric bootstrap procedure on residuals without re-estimation.}
 }
 \value{
 A named list containing test results and null distribution statistics:
@@ -51,12 +63,41 @@ A named list containing test results and null distribution statistics:
 \item{nrmse}{Observed value}
 \item{mean_null}{Mean of null distribution}
 \item{std_null}{Standard deviation of null distribution}
+\item{failures}{Number of failed refits (\code{simulate = TRUE})}
 }
+The p-values are \code{NaN}, with a warning, if an NRMSE is not finite
+(sd(b) = 0) or the null sample has zero variance. A \code{clspError} is
+signaled for an invalid \code{sample_size} or \code{distribution}.
 }
 \description{
 This function either (a) resamples residuals via a nonparametric bootstrap
 to generate an empirical NRMSE sample, or (b) produces synthetic right-hand
 side vectors \code{b} from a user-defined or default distribution and
-re-estimates the model. It tests whether the observed NRMSE significantly
-deviates from the null distribution of resampled or simulated NRMSE values.
+re-estimates the model. It then runs a one-sample t-test of whether the
+mean of the resampled or simulated NRMSE values equals the observed NRMSE.
+}
+\details{
+The bootstrap resamples the fitted residuals with replacement; their
+expected sum of squares equals the observed one, so the null mean is close
+to the observed NRMSE by construction, and the test is a check of the
+resampling variability rather than a goodness-of-fit test. The simulation
+(\code{simulate = TRUE}) replaces \code{b} (or only \eqn{b_M}, with
+\code{partial = TRUE}) by draws from the given distribution and
+re-estimates the model with the fitted settings; it tests whether the
+observed NRMSE equals the mean NRMSE obtained when the right-hand side is
+pure noise. The test compares the observed value with the mean of the
+simulated values, not with their spread.
+}
+\examples{
+## AP (TM) 3 x 3 with known totals and five noisy known cells, x >= 0
+X     <- matrix(c(2, 1, 1,
+                  0, 3, 2,
+                  1, 2, 3), 3, byrow = TRUE)         # true table
+cells <- c(1, 3, 5, 7, 9)                           # known cells (row-major)
+b     <- c(rowSums(X), colSums(X),
+           as.vector(t(X))[cells] + c(0.2, -0.1, 0.1, 0, -0.2))
+model <- clsp(problem = "ap", m = 3, p = 3, M = diag(9)[cells, ], b = b,
+              bounds = c(0, NA))
+tt    <- ttest(model, sample_size = 20, seed = 1)   # bootstrap
+round(unlist(tt[c("nrmse", "mean_null", "p_two_sided")]), 4)
 }
