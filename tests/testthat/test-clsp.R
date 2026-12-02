@@ -1,11 +1,11 @@
-# Regression and acceptance tests for rclsp 3.0.0 (the methodology of
-# pyclsp 5.0.0), ported from tests/test_clsp.py; the references are
+# Regression and acceptance tests for rclsp 3.0.1 (the methodology of
+# pyclsp 5.0.1), ported from tests/test_clsp.py; the references are
 # computed with base R (enumeration of active sets, SVD) or fixed values
 source(test_path("fixtures", "bvls_cases.R"))
 
 # 0. Package under test
-test_that("the package version is 3.0.0", {
-  expect_identical(as.character(utils::packageVersion("rclsp")), "3.0.0")
+test_that("the package version is 3.0.1", {
+  expect_identical(as.character(utils::packageVersion("rclsp")), "3.0.1")
 })
 
 # 1. Canonical form
@@ -1288,8 +1288,9 @@ test_that("Step 2 checks the equality error in the units of z", {
 test_that("Step 2 is accurate with a far bound and with a weak column", {
   # an upper bound of 1e12, inactive at every minimizer, degraded CLARABEL:
   # objective 0.0344093 instead of 0.0343947 (alpha = 0.2), reported as
-  # "optimal"; the Lasso with a column of order 1e-6 must keep x6 = 2 (ECOS
-  # returned 1.99833 in pyclsp; found in an external stress test)
+  # "optimal"; the Lasso with a column of order 1e-6 must keep x6 = 2 (ECOS,
+  # the Lasso solver of pyclsp before 5.0.0, returned 1.99833; found in an
+  # external stress test)
   A_twin <- rbind(c(-1.319748979271921,  -1.0201641566085806,
                     -0.2866763834297786, -0.8988931919207235,
                     -1.2593320600379818, -1.319748979271921),
@@ -1615,4 +1616,46 @@ test_that("an empty system returns the clipped anchor without a solver", {
   }
   m <- expect_no_warning(clsp(C=matrix(numeric(0), 2L, 0L), b=c(1, 2)))
   expect_length(m$z, 0L)                               # no unknowns
+})
+
+# 5.0.1 (3.0.1): the cutoff of corr(), a surplus RHS entry, units
+test_that("corr() refits with the fitted cond_tolerance", {
+  C   <- diag(c(1, 1e-8, 1e-10))
+  m   <- clsp(C=C, b=rep(1, 3), cond_tolerance=1e-6)
+  expect_identical(m$cond_tolerance, 1e-6)
+  ref <- vapply(1:3, function(i)
+    clsp(C=C[-i, , drop=FALSE], b=rep(1, 2), cond_tolerance=1e-6)$kappaA -
+      m$kappaA, 0)
+  expect_equal(corr(m)$rmsa_dkappaA, ref)
+  expect_null(clsp(C=C, b=rep(1, 3))$cond_tolerance)
+})
+
+test_that("zero_diagonal rejects a surplus right-hand side entry", {
+  expect_error(clsp(problem="ap", m=2, p=2, b=c(1, 1, 1, 1, 999),
+                    zero_diagonal=TRUE), "b must have 4 rows",
+               class="clspError")
+  m <- clsp(problem="ap", m=2, p=2, b=c(1, 1, 1, 1), zero_diagonal=TRUE)
+  expect_identical(dim(m$b), c(6L, 1L))
+  expect_true(all(m$b[5:6] == 0))
+})
+
+test_that("a bounded fit does not depend on the units", {
+  set.seed(5)
+  C   <- matrix(runif(24), 4L)
+  b   <- C %*% runif(6)
+  ref <- clsp(C=C, b=b, bounds=c(0, NA))
+  for (s in c(1e-9, 1e9)) {
+    m <- clsp(C=C, b=b * s, bounds=c(0, NA))
+    expect_equal(as.numeric(m$x) / s, as.numeric(ref$x), tolerance=1e-8)
+  }
+})
+
+test_that("the projector check is absolute", {
+  # |Z Z - Z| ~ 5e-6 > tolerance: rejected (rtol = 1e-5 accepted it)
+  expect_error(clsp(C=matrix(1), b=1, Z=matrix(0.999995), tolerance=1e-12),
+               "not symmetric and idempotent")
+  P <- matrix(c(1, 1, 0, 1, -1, 2), 3L)
+  Z <- P %*% solve(crossprod(P), t(P))
+  m <- clsp(C=diag(3), b=c(1, 2, 3), Z=Z)
+  expect_equal(as.numeric(m$z), as.numeric(Z %*% c(1, 2, 3)), tolerance=1e-8)
 })

@@ -64,18 +64,17 @@ A \code{clspError} is signaled for a model that is not fitted, invalid
 \code{alphas} or invalid \code{folds}.
 }
 \description{
-The M rows are split at random into \code{folds} folds; the C rows are
-never held out. For each fold and each candidate \eqn{\alpha}, the model
-is refitted without the held-out rows with the fitted settings
-(\code{final}, \code{r}, \code{rcond}, \code{Z}, \code{tolerance},
-\code{iteration_limit}, \code{bounds}, \code{slack_sign}, \code{scale}),
-\eqn{b_M} of the held-out rows is predicted by \eqn{M x}, and the root
-mean squared prediction error (RMSE) is recorded. Every fold fit is
-checked: it is valid only if its Step 1 is \code{"converged"} or
-\code{"bvls fallback"} and its Step 2 is not a fallback to \code{zhat}. A
-failed fold fit is retried once with CLARABEL; an \eqn{\alpha} with a
-failed fold is invalid (\code{NaN} scores, excluded from the selection,
-a warning).
+The M rows are split at random into \code{folds} folds; the C rows are never
+held out. For each fold and each candidate \eqn{\alpha}, the model is
+refitted without the held-out rows with the fitted settings (\code{final},
+\code{r}, \code{rcond}, \code{Z}, \code{tolerance}, \code{iteration_limit},
+\code{cond_tolerance}, \code{bounds}, \code{slack_sign}, \code{scale}),
+\eqn{b_M} of the held-out rows is predicted by \eqn{M x} and the root mean
+squared prediction error (RMSE) is recorded. Every fold fit is checked: it is
+valid only if its Step 1 is \code{"converged"} or \code{"bvls fallback"} and
+its Step 2 is not a fallback to \code{zhat}. A failed fold fit is retried
+once with CLARABEL; an \eqn{\alpha} with a failed fold is invalid (\code{NaN}
+scores, excluded from the selection, a warning).
 }
 \details{
 The result is not informative (\code{best = 1}, a warning, no refit) if
@@ -83,10 +82,10 @@ there are no M rows, fewer M rows than folds, \code{final} is
 \code{FALSE}, no bounds or slack signs are active and \code{Z} is
 diagonal (Step 2 then returns \code{zhat} for every \eqn{\alpha}), all
 \eqn{\alpha} give the same mean RMSE (relative difference
-\eqn{\le} \code{tolerance}), or fewer than two \eqn{\alpha} are valid
+\eqn{\le} \code{tolerance}) or fewer than two \eqn{\alpha} are valid
 (\code{best = NaN} if no \eqn{\alpha} or \eqn{\alpha = 1} is invalid).
-Ties are resolved in favor of \eqn{\alpha = 1} (or the largest valid
-candidate).
+Ties, up to the same relative difference, are resolved in favor of the
+largest valid candidate (\eqn{\alpha = 1} if it is valid).
 
 The scores assume that holding out random M rows is appropriate:
 time-dependent data need a suitable split design (not provided), and
@@ -97,7 +96,7 @@ outcomes into the fit.
 ## AP (TM) 3 x 3 with known totals and five noisy known cells, x >= 0
 X     <- matrix(c(2, 1, 1,
                   0, 3, 2,
-                  1, 2, 3), 3, byrow = TRUE)         # true table
+                  1, 2, 3), 3, byrow = TRUE)        # true table
 cells <- c(1, 3, 5, 7, 9)                           # known cells (row-major)
 b     <- c(rowSums(X), colSums(X),
            as.vector(t(X))[cells] + c(0.2, -0.1, 0.1, 0, -0.2))
@@ -109,35 +108,40 @@ res$informative                                     # here, all alpha give
 res$reason                                          # the same predictions
 
 \donttest{
-  # AP (TM) 4 x 4 with known totals and 8 noisy known cells, alpha chosen by cross-validation
+  # AP (TM) 4 x 4 with known totals and 8 noisy known cells, alpha chosen by
+  # cross-validation
 
   set.seed(7)
 
-  # data: true X with empty cells, its row and column sums, and 8 known cells
-  m        <- 4; p <- 4                                        # dimensions of X
+  # data: true X with empty cells, its row and column sums and 8 known cells
+  m        <- 4; p <- 4                                     # dimensions of X
   X_true   <- matrix(runif(m * p, 0, 3), m, byrow = TRUE)
-  X_true[matrix(runif(m * p), m) < 0.3] <- 0                   # empty cells
-  cells    <- sample.int(m * p, 8L)                            # known cells
-  M        <- diag(m * p)[cells, ]                             # selection rows
-  draw_b   <- function() c(rowSums(X_true),                    # row sums
-                           colSums(X_true),                    # column sums
-                           as.numeric(t(X_true))[cells] +      # noisy cells
+  X_true[matrix(runif(m * p), m) < 0.3] <- 0                 # empty cells
+  cells    <- sample.int(m * p, 8L)                          # known cells
+  M        <- diag(m * p)[cells, ]                           # selection rows
+  draw_b   <- function() c(rowSums(X_true),                  # row sums
+                           colSums(X_true),                  # column sums
+                           as.numeric(t(X_true))[cells] +    # noisy cells
                              0.3 * rnorm(8))
 
-  # not informative: without bounds, Step 2 returns zhat for every alpha (no refits)
+  # not informative: without bounds, Step 2 returns zhat for every alpha (no
+  # refits)
   model    <- clsp(problem = "ap", m = m, p = p, M = M, b = draw_b())
-  res      <- suppressWarnings(cv_alpha(model, folds = 4, seed = 7))  # "not informative"
+  # "not informative"
+  res      <- suppressWarnings(cv_alpha(model, folds = 4, seed = 7))
   cat("unbounded:", res$informative, "-", res$reason, "\n")
 
-  # x >= 0: a small Monte Carlo study, alpha chosen by 4-fold CV in each replication
+  # x >= 0: a small Monte Carlo study, alpha chosen by 4-fold CV in each
+  # replication
   selected <- numeric(0); informative <- 0; err_cv <- err_1 <- numeric(0)
   for (rep in 1:20) {
     model  <- clsp(problem = "ap", m = m, p = p, M = M, b = draw_b(),
-                   bounds = c(0, NA))                          # alpha = 1 (default)
+                   bounds = c(0, NA))                   # alpha = 1 (default)
     x_1    <- model$x
+    # refit with best alpha
     res    <- suppressWarnings(cv_alpha(model, folds = 4, seed = rep,
-                                        refit = TRUE))         # refit with best alpha
-    if (res$informative && informative == 0) {                 # first informative
+                                        refit = TRUE))
+    if (res$informative && informative == 0) {          # first informative
       cat(sprintf("x >= 0, replication \%d: \%s\n", rep, res$reason))
       cat("  alpha:       ", res$alpha, "\n")
       cat("  cv_rmse_mean:", round(res$cv_rmse_mean, 4), "\n")

@@ -1,13 +1,13 @@
 #' Construct the canonical design matrix \eqn{A = [C | S; M | Q]} for CLSP.
 #'
 #' This method assembles the constraint matrix A from user-supplied or
-#' internally generated components — C, S, M, and Q — and assigns the
+#' internally generated components — C, S, M and Q — and assigns the
 #' corresponding right-hand side vector b. It is a required pre-step before
 #' solving a Convex Least Squares Programming (CLSP) problem and is called by
 #' \code{\link{clsp}}.
 #'
 #' Depending on the specified problem type, it can generate allocation,
-#' tabular matrix, or modular constraints and add optional soft model rows
+#' tabular matrix or modular constraints and add optional soft model rows
 #' for a zero diagonal. All missing blocks are padded to ensure
 #' conformability.
 #'
@@ -16,8 +16,9 @@
 #' @param problem Character, optional. Structural template for matrix
 #'   construction. One of:
 #'   - `'ap'`   or `'tm'`: allocation or tabular matrix problem.
-#'   - `'cmls'` or `'rp'`: constrained modular least squares or RP-type.
-#'   - `''`     or other: General CLSP problems (user-defined C and/or M).
+#'   - `'cmls'` or `'rp'`: constrained-model least squares or
+#'     RP-type.
+#'   - `''`     or other: general CLSP problems (user-defined C and/or M).
 #'
 #' @param C,S,M Numeric matrix or \code{NULL}. Blocks of the constraint
 #'   matrix \eqn{A = [C | S; M | Q]}. If \code{C} and/or \code{M} are
@@ -88,7 +89,7 @@ canonize.clsp <- function(object, problem="", C=NULL, S=NULL, M=NULL, Q=NULL,
                           zero_diagonal=FALSE) {
   # (spec) Inputs of the fit specification
   if (!(is.character(problem) && length(problem) == 1L && !is.na(problem)))
-    stop(.error("problem must be a string."))          # also if called
+    stop(.error("problem must be a string."))          # also if called directly
   spec <- list(problem=problem, C=C, S=S, M=M, m=m, p=p, i=i, j=j,
                zero_diagonal=zero_diagonal)
 
@@ -119,12 +120,19 @@ canonize.clsp <- function(object, problem="", C=NULL, S=NULL, M=NULL, Q=NULL,
                                                        matrix(1, 1, j)))
     if (!is.null(C) && ncol(C) != ncol(row_groups))
       stop(.error(sprintf("C must have %d columns.", ncol(row_groups))))
-    C <- if (!is.null(C)) rbind(row_groups, col_groups, C)       else
+    C <- if (!is.null(C)) rbind(row_groups, col_groups, C)                else
       rbind(row_groups, col_groups)
     # append an optional identity matrix to M, keep all rows (each one
     # is a least-squares row: a known cell and x_kk = 0 are both kept)
     if (isTRUE(zero_diagonal)) {
       M_flag <- is.null(M) || length(M) == 0
+      # b holds the C and M rows only; the zeros are appended here
+      n_rhs  <- nrow(C) + (if (M_flag) 0L else NROW(M))
+      if (NROW(object$b) != n_rhs)
+        stop(.error(sprintf(paste0("b must have %d rows (C and M; the %d ",
+                                   "zero-diagonal rows are appended), got ",
+                                   "%d."), n_rhs, min(m, p),
+                            NROW(object$b))))
       M_diag <- matrix(0, nrow=min(m, p), ncol=m * p)
       for (k in seq_len(min(m, p))) M_diag[k, (k - 1) * p + k] <- 1
       M      <- if (M_flag) M_diag else rbind(M, M_diag)
@@ -202,31 +210,30 @@ canonize.clsp <- function(object, problem="", C=NULL, S=NULL, M=NULL, Q=NULL,
 #'
 #' This method performs a row-deletion sensitivity analysis on the canonical
 #' constraint matrix \eqn{[C | S]}, denoted as \eqn{C_{\text{canon}}}, and
-#' evaluates the marginal effect of each constraint row on numerical stability,
-#' angular alignment, and estimator sensitivity.
+#' evaluates the marginal effect of each constraint row on numerical
+#' stability, angular alignment and estimator sensitivity.
 #'
 #' For each row \eqn{i} in \eqn{C_{\text{canon}}}, it computes:
 #' \itemize{
 #'   \item The Root Mean Square Alignment (\eqn{\mathrm{RMSA}_i}) with all
 #'         other rows \eqn{j \ne i}.
-#'   \item The change in condition numbers \eqn{\kappa(C)}, \eqn{\kappa(B)}, and
+#'   \item The change in condition numbers \eqn{\kappa(C)}, \eqn{\kappa(B)} and
 #'         \eqn{\kappa(A)} when row \eqn{i} is deleted.
 #'   \item The effect on estimation quality: changes in NRMSE and in the norms
-#'         of \eqn{\hat{z}}, \eqn{z}, and \eqn{x}.
+#'         of \eqn{\hat{z}}, \eqn{z} and \eqn{x}.
 #' }
 #'
 #' Additionally, it computes the total RMSA statistic across all rows,
 #' summarizing the overall angular alignment of the constraint block.
 #'
-#' Each deletion is followed by a refit with the fitted settings
-#' (\code{final}, \code{alpha}, \code{r}, \code{rcond}, \code{Z},
-#' \code{tolerance}, \code{iteration_limit}, \code{bounds},
-#' \code{slack_sign}, \code{scale}), i.e. \eqn{k} refits for \eqn{k}
-#' constraint rows. Warnings raised by the individual refits are suppressed;
-#' instead, refits whose Step 1 did not converge (neither
-#' \code{"converged"} nor \code{"bvls fallback"}) or whose Step 2 fell back
-#' to \code{zhat} are counted and reported by one summary warning with their
-#' count and reasons.
+#' Each deletion is followed by a refit with the fitted settings (\code{final},
+#' \code{alpha}, \code{r}, \code{rcond}, \code{Z}, \code{tolerance},
+#' \code{iteration_limit}, \code{cond_tolerance}, \code{bounds},
+#' \code{slack_sign}, \code{scale}), i.e. \eqn{k} refits for \eqn{k} constraint
+#' rows. Warnings raised by the individual refits are suppressed; instead,
+#' refits whose Step 1 did not converge (neither \code{"converged"} nor
+#' \code{"bvls fallback"}) or whose Step 2 fell back to \code{zhat} are counted
+#' and reported by one summary warning with their count and reasons.
 #'
 #' @param object An object of class \code{"clsp"}.
 #'
@@ -268,7 +275,7 @@ canonize.clsp <- function(object, problem="", C=NULL, S=NULL, M=NULL, Q=NULL,
 #' ## AP (TM) 3 x 3 with known totals and five noisy known cells, x >= 0
 #' X     <- matrix(c(2, 1, 1,
 #'                   0, 3, 2,
-#'                   1, 2, 3), 3, byrow = TRUE)         # true table
+#'                   1, 2, 3), 3, byrow = TRUE)        # true table
 #' cells <- c(1, 3, 5, 7, 9)                           # known cells (row-major)
 #' b     <- c(rowSums(X), colSums(X),
 #'            as.vector(t(X))[cells] + c(0.2, -0.1, 0.1, 0, -0.2))
@@ -283,15 +290,16 @@ canonize.clsp <- function(object, problem="", C=NULL, S=NULL, M=NULL, Q=NULL,
 #' set.seed(42)
 #'
 #' # sample (dataset)
-#' k        <- 40L                                              # number of observations
-#' D        <- cbind(1, matrix(rnorm(2 * k), k))                # constant, regressors ~ N(0, 1)
+#' k        <- 40L                                      # number of observations
+#' # constant, regressors ~ N(0, 1)
+#' D        <- cbind(1, matrix(rnorm(2 * k), k))
 #' b_true   <- c(1.0, 0.7, 0.3)
 #' y        <- as.numeric(D %*% b_true) + 0.5 * rnorm(k)
 #'
 #' # model
-#' C        <- rbind(c(0, 1, 1),                                # beta_2 + beta_3 = 1
-#'                   c(1, 1, 0),                                # beta_1 + beta_2 = 1.7
-#'                   c(1, 1, 1))                                # beta_1 + beta_2 + beta_3 = 2
+#' C        <- rbind(c(0, 1, 1),                  # beta_2 + beta_3 = 1
+#'                   c(1, 1, 0),                  # beta_1 + beta_2 = 1.7
+#'                   c(1, 1, 1))                  # beta_1 + beta_2 + beta_3 = 2
 #' b        <- c(1.0, 1.7, 2.0, y)
 #' model    <- clsp(problem = "cmls", C = C, M = D, b = b, alpha = 1)
 #'
@@ -302,7 +310,7 @@ canonize.clsp <- function(object, problem="", C=NULL, S=NULL, M=NULL, Q=NULL,
 #' cat("x_upper:     ", round(as.numeric(model$x_upper), 4), "\n")
 #'
 #' cat("Correlogram:\n")
-#' cr       <- corr(model)                                      # one refit per C row
+#' cr       <- corr(model)                                 # one refit per C row
 #' for (kw in names(cr)) cat(sprintf("  %-13s", kw), round(cr[[kw]], 4), "\n")
 #'
 #' print(summary(model))
@@ -311,16 +319,20 @@ canonize.clsp <- function(object, problem="", C=NULL, S=NULL, M=NULL, Q=NULL,
 #'                 list("bootstrap, NRMSE_partial ", list(partial = TRUE)),
 #'                 list("simulation, NRMSE_partial", list(partial = TRUE,
 #'                                                        simulate = TRUE)))) {
-#'   res    <- do.call(ttest, c(list(model, sample_size = 50, seed = 42), cs[[2]]))
+#'   res    <- do.call(ttest, c(list(model, sample_size = 50, seed = 42),
+#'                              cs[[2]]))
 #'   cat(sprintf("%s: nrmse = %.4f, mean_null = %.4f, p_two_sided = %.4g\n",
 #'               cs[[1]], res$nrmse, res$mean_null, res$p_two_sided))
 #' }
 #'
-#' cat("rows with RMSA_i >= 0.7:", corr(model, threshold = 0.7)$constraint, "\n")
+#' cat("rows with RMSA_i >= 0.7:", corr(model, threshold = 0.7)$constraint,
+#'     "\n")
 #' res      <- ttest(model, sample_size = 50, seed = 42, partial = TRUE,
 #'                   simulate = TRUE, distribution = "laplace")
-#' cat(sprintf("simulation (Laplace), NRMSE_partial: mean_null = %.4f, p_two_sided = %.4g\n",
-#'             res$mean_null, res$p_two_sided))
+#' cat(sprintf(
+#'   paste0("simulation (Laplace), NRMSE_partial: mean_null = %.4f, ",
+#'          "p_two_sided = %.4g\n"),
+#'   res$mean_null, res$p_two_sided))
 #'
 #' @export
 corr      <- function(object, reset=FALSE, threshold=0) UseMethod("corr")
@@ -341,13 +353,13 @@ corr.clsp <- function(object, reset=FALSE, threshold=0) {
                                  C_canon[j, ] / norms[j]))^2
   # (RMSA) Total RMSA
   if (is.null(object$rmsa) || isTRUE(reset)) {
-    object$rmsa <- if (k < 2L) NaN                                       else
+    object$rmsa <- if (k < 2L) NaN                                        else
                    sqrt(sum(unlist(lapply(seq_len(k - 1L), function(i)
                      vapply((i + 1L):k, function(j) cos2(i, j), numeric(1L))
                    ))) * 2 / k / (k - 1))
   }
 
-  # (RMSA) Constraint-wise RMSA, changes in condition numbers, and GoF
+  # (RMSA) Constraint-wise RMSA, changes in condition numbers and GoF
   if (length(object$rmsa_i) != k || isTRUE(reset)) {
     tmp                 <- object
     object$rmsa_i       <- rep(NA_real_, k)
@@ -365,7 +377,7 @@ corr.clsp <- function(object, reset=FALSE, threshold=0) {
       tmp$C_idx              <- c(k - 1L, p)
       tmp                    <- suppressWarnings(.refit(tmp, object))
       failures               <- c(failures, .refit.failure(tmp$status))
-      object$rmsa_i[i]       <- if (k < 2L) NaN                         else
+      object$rmsa_i[i]       <- if (k < 2L) NaN                           else
                                 sqrt(sum(vapply(setdiff(seq_len(k), i),
                                                 function(j) cos2(i, j),
                                                 numeric(1L))) / (k - 1))
@@ -440,8 +452,8 @@ corr.clsp <- function(object, reset=FALSE, threshold=0) {
 #'   default = \code{NULL}.
 #'   Distribution for generating synthetic \code{b} vectors: a function
 #'   accepting one integer argument \code{n} (e.g. \code{rnorm}), or one of
-#'   \code{"normal"}, \code{"uniform"} (on \eqn{[-1, 1]}) and
-#'   \code{"laplace"} (standard). Defaults to standard normal. Used only if
+#'   \code{"normal"}, \code{"uniform"} (on \eqn{(-1, 1)}) and
+#'   \code{"laplace"} (scale 1). Defaults to standard normal. Used only if
 #'   \code{simulate} is \code{TRUE}.
 #'
 #' @param partial Logical, default = \code{FALSE}.
@@ -477,7 +489,7 @@ corr.clsp <- function(object, reset=FALSE, threshold=0) {
 #' ## AP (TM) 3 x 3 with known totals and five noisy known cells, x >= 0
 #' X     <- matrix(c(2, 1, 1,
 #'                   0, 3, 2,
-#'                   1, 2, 3), 3, byrow = TRUE)         # true table
+#'                   1, 2, 3), 3, byrow = TRUE)        # true table
 #' cells <- c(1, 3, 5, 7, 9)                           # known cells (row-major)
 #' b     <- c(rowSums(X), colSums(X),
 #'            as.vector(t(X))[cells] + c(0.2, -0.1, 0.1, 0, -0.2))
@@ -493,7 +505,7 @@ ttest      <- function(object, reset=FALSE, sample_size=50L,
 ttest.clsp <- function(object, reset=FALSE, sample_size=50L,
                        seed=NULL, distribution=NULL,
                        partial=FALSE, simulate=FALSE) {
-  # Set the seed, RNG configuration, and distribution
+  # Set the seed, RNG configuration and distribution
   if (!(is.numeric(sample_size) && length(sample_size) == 1L &&
         is.finite(sample_size)  && sample_size == round(sample_size) &&
         sample_size >= 2 && sample_size <= .Machine$integer.max))
@@ -505,18 +517,18 @@ ttest.clsp <- function(object, reset=FALSE, sample_size=50L,
   simulate    <- .flag(simulate, "simulate")
   if (!is.null(seed)) object$seed <- .check.seed(seed)
   if (is.null(distribution)) distribution <- "normal"
-  dist_fn <- if (is.function(distribution)) distribution                 else
+  dist_fn <- if (is.function(distribution)) distribution                  else
              if (is.character(distribution) && length(distribution) == 1L)
                switch(tolower(distribution),
                       normal =function(n) stats::rnorm(n),
                       uniform=function(n) stats::runif(n, -1, 1),
                       laplace=function(n) stats::rexp(n) - stats::rexp(n),
-                      NULL)                                              else
+                      NULL)                                               else
              NULL
   if (is.null(dist_fn))
     stop(.error(sprintf("Unsupported distribution: %s.",
                         if (is.character(distribution))
-                          paste(distribution, collapse=", ")             else
+                          paste(distribution, collapse=", ")              else
                           class(distribution)[1L])))
   k <- object$C_idx[1]
   n <- object$C_idx[2]
@@ -534,12 +546,12 @@ ttest.clsp <- function(object, reset=FALSE, sample_size=50L,
   # (re)generate a nonparametric bootstrap sample
   if (!isTRUE(simulate)) {
     residuals <- if (!isTRUE(partial))
-                   as.numeric(object$A %*% object$z - object$b)          else
+                   as.numeric(object$A %*% object$z - object$b)           else
                    # e_M = b_M - Mx
                    as.numeric(object$b[rows, , drop=FALSE] -
                               object$A[rows, seq_len(n), drop=FALSE] %*%
                               object$z[seq_len(n), , drop=FALSE])
-    b         <- if (!isTRUE(partial)) object$b                          else
+    b         <- if (!isTRUE(partial)) object$b                           else
                    object$b[rows, , drop=FALSE]
     for (i in seq_len(sample_size)) {
       bootstrap             <- residuals[sample.int(length(residuals),
@@ -558,7 +570,7 @@ ttest.clsp <- function(object, reset=FALSE, sample_size=50L,
                                        matrix(dist_fn(length(rows)),
                                               ncol=1L))
       tmp                   <- suppressWarnings(.refit(tmp, object))
-      object$nrmse_ttest[i] <- if (!isTRUE(partial)) tmp$nrmse          else
+      object$nrmse_ttest[i] <- if (!isTRUE(partial)) tmp$nrmse            else
                                  tmp$nrmse_partial
       failures              <- c(failures, .refit.failure(tmp$status))
     }
@@ -601,28 +613,27 @@ ttest.clsp <- function(object, reset=FALSE, sample_size=50L,
 }
 #' Select alpha for Step 2 by K-fold cross-validation over the M rows
 #'
-#' The M rows are split at random into \code{folds} folds; the C rows are
-#' never held out. For each fold and each candidate \eqn{\alpha}, the model
-#' is refitted without the held-out rows with the fitted settings
-#' (\code{final}, \code{r}, \code{rcond}, \code{Z}, \code{tolerance},
-#' \code{iteration_limit}, \code{bounds}, \code{slack_sign}, \code{scale}),
-#' \eqn{b_M} of the held-out rows is predicted by \eqn{M x}, and the root
-#' mean squared prediction error (RMSE) is recorded. Every fold fit is
-#' checked: it is valid only if its Step 1 is \code{"converged"} or
-#' \code{"bvls fallback"} and its Step 2 is not a fallback to \code{zhat}. A
-#' failed fold fit is retried once with CLARABEL; an \eqn{\alpha} with a
-#' failed fold is invalid (\code{NaN} scores, excluded from the selection,
-#' a warning).
+#' The M rows are split at random into \code{folds} folds; the C rows are never
+#' held out. For each fold and each candidate \eqn{\alpha}, the model is
+#' refitted without the held-out rows with the fitted settings (\code{final},
+#' \code{r}, \code{rcond}, \code{Z}, \code{tolerance}, \code{iteration_limit},
+#' \code{cond_tolerance}, \code{bounds}, \code{slack_sign}, \code{scale}),
+#' \eqn{b_M} of the held-out rows is predicted by \eqn{M x} and the root mean
+#' squared prediction error (RMSE) is recorded. Every fold fit is checked: it is
+#' valid only if its Step 1 is \code{"converged"} or \code{"bvls fallback"} and
+#' its Step 2 is not a fallback to \code{zhat}. A failed fold fit is retried
+#' once with CLARABEL; an \eqn{\alpha} with a failed fold is invalid (\code{NaN}
+#' scores, excluded from the selection, a warning).
 #'
 #' The result is not informative (\code{best = 1}, a warning, no refit) if
 #' there are no M rows, fewer M rows than folds, \code{final} is
 #' \code{FALSE}, no bounds or slack signs are active and \code{Z} is
 #' diagonal (Step 2 then returns \code{zhat} for every \eqn{\alpha}), all
 #' \eqn{\alpha} give the same mean RMSE (relative difference
-#' \eqn{\le} \code{tolerance}), or fewer than two \eqn{\alpha} are valid
+#' \eqn{\le} \code{tolerance}) or fewer than two \eqn{\alpha} are valid
 #' (\code{best = NaN} if no \eqn{\alpha} or \eqn{\alpha = 1} is invalid).
-#' Ties are resolved in favor of \eqn{\alpha = 1} (or the largest valid
-#' candidate).
+#' Ties, up to the same relative difference, are resolved in favor of the
+#' largest valid candidate (\eqn{\alpha = 1} if it is valid).
 #'
 #' The scores assume that holding out random M rows is appropriate:
 #' time-dependent data need a suitable split design (not provided), and
@@ -682,7 +693,7 @@ ttest.clsp <- function(object, reset=FALSE, sample_size=50L,
 #' ## AP (TM) 3 x 3 with known totals and five noisy known cells, x >= 0
 #' X     <- matrix(c(2, 1, 1,
 #'                   0, 3, 2,
-#'                   1, 2, 3), 3, byrow = TRUE)         # true table
+#'                   1, 2, 3), 3, byrow = TRUE)        # true table
 #' cells <- c(1, 3, 5, 7, 9)                           # known cells (row-major)
 #' b     <- c(rowSums(X), colSums(X),
 #'            as.vector(t(X))[cells] + c(0.2, -0.1, 0.1, 0, -0.2))
@@ -694,35 +705,40 @@ ttest.clsp <- function(object, reset=FALSE, sample_size=50L,
 #' res$reason                                          # the same predictions
 #'
 #' \donttest{
-#'   # AP (TM) 4 x 4 with known totals and 8 noisy known cells, alpha chosen by cross-validation
+#'   # AP (TM) 4 x 4 with known totals and 8 noisy known cells, alpha chosen by
+#'   # cross-validation
 #'
 #'   set.seed(7)
 #'
-#'   # data: true X with empty cells, its row and column sums, and 8 known cells
-#'   m        <- 4; p <- 4                                        # dimensions of X
+#'   # data: true X with empty cells, its row and column sums and 8 known cells
+#'   m        <- 4; p <- 4                                     # dimensions of X
 #'   X_true   <- matrix(runif(m * p, 0, 3), m, byrow = TRUE)
-#'   X_true[matrix(runif(m * p), m) < 0.3] <- 0                   # empty cells
-#'   cells    <- sample.int(m * p, 8L)                            # known cells
-#'   M        <- diag(m * p)[cells, ]                             # selection rows
-#'   draw_b   <- function() c(rowSums(X_true),                    # row sums
-#'                            colSums(X_true),                    # column sums
-#'                            as.numeric(t(X_true))[cells] +      # noisy cells
+#'   X_true[matrix(runif(m * p), m) < 0.3] <- 0                 # empty cells
+#'   cells    <- sample.int(m * p, 8L)                          # known cells
+#'   M        <- diag(m * p)[cells, ]                           # selection rows
+#'   draw_b   <- function() c(rowSums(X_true),                  # row sums
+#'                            colSums(X_true),                  # column sums
+#'                            as.numeric(t(X_true))[cells] +    # noisy cells
 #'                              0.3 * rnorm(8))
 #'
-#'   # not informative: without bounds, Step 2 returns zhat for every alpha (no refits)
+#'   # not informative: without bounds, Step 2 returns zhat for every alpha (no
+#'   # refits)
 #'   model    <- clsp(problem = "ap", m = m, p = p, M = M, b = draw_b())
-#'   res      <- suppressWarnings(cv_alpha(model, folds = 4, seed = 7))  # "not informative"
+#'   # "not informative"
+#'   res      <- suppressWarnings(cv_alpha(model, folds = 4, seed = 7))
 #'   cat("unbounded:", res$informative, "-", res$reason, "\n")
 #'
-#'   # x >= 0: a small Monte Carlo study, alpha chosen by 4-fold CV in each replication
+#'   # x >= 0: a small Monte Carlo study, alpha chosen by 4-fold CV in each
+#'   # replication
 #'   selected <- numeric(0); informative <- 0; err_cv <- err_1 <- numeric(0)
 #'   for (rep in 1:20) {
 #'     model  <- clsp(problem = "ap", m = m, p = p, M = M, b = draw_b(),
-#'                    bounds = c(0, NA))                          # alpha = 1 (default)
+#'                    bounds = c(0, NA))                   # alpha = 1 (default)
 #'     x_1    <- model$x
+#'     # refit with best alpha
 #'     res    <- suppressWarnings(cv_alpha(model, folds = 4, seed = rep,
-#'                                         refit = TRUE))         # refit with best alpha
-#'     if (res$informative && informative == 0) {                 # first informative
+#'                                         refit = TRUE))
+#'     if (res$informative && informative == 0) {          # first informative
 #'       cat(sprintf("x >= 0, replication %d: %s\n", rep, res$reason))
 #'       cat("  alpha:       ", res$alpha, "\n")
 #'       cat("  cv_rmse_mean:", round(res$cv_rmse_mean, 4), "\n")
@@ -745,7 +761,7 @@ cv_alpha      <- function(object, alphas=c(0, 0.25, 0.5, 0.75, 1), folds=5L,
 #' @export
 cv_alpha.clsp <- function(object, alphas=c(0, 0.25, 0.5, 0.75, 1), folds=5L,
                           seed=NULL, refit=FALSE, ...) {
-  # Set the seed, RNG configuration, and candidates
+  # Set the seed, RNG configuration and candidates
   if (is.null(object$A_base) || is.null(object$z))
     stop(.error("cv_alpha() requires a fitted model."))
   a_all   <- if (is.list(alphas)) unlist(alphas) else alphas
@@ -780,7 +796,7 @@ cv_alpha.clsp <- function(object, alphas=c(0, 0.25, 0.5, 0.75, 1), folds=5L,
              if (l < folds) sprintf("fewer M rows (%d) than folds (%d)",
                                     l, folds)                             else
              if (!isTRUE(object$final))
-               "final is False, \u03b1 is not used"                     else
+               "final is False, \u03b1 is not used"                       else
              if (!bounded && Z_diag)
                paste0("no bounds or slack signs and a diagonal Z, Step 2 ",
                       "returns zhat for every \u03b1")                    else
@@ -914,11 +930,11 @@ summary.clsp <- function(object, ...) {
                                           atol=object$tolerance,
                                           rtol=object$tolerance))
                              "Bott-Duffin" else "Moore-Penrose"), out)
-    out$x_bounds <- if (is.null(object$bounds)) "none"                   else
+    out$x_bounds <- if (is.null(object$bounds)) "none"                    else
                     if (all(object$x_lb == object$x_lb[1]) &&
                         all(object$x_ub == object$x_ub[1]))
                       sprintf("[%s, %s]", .g(object$x_lb[1]),
-                              .g(object$x_ub[1]))                        else
+                              .g(object$x_ub[1]))                         else
                       sprintf("lb\u2208[%s, %s], ub\u2208[%s, %s]",
                               .g(min(object$x_lb)), .g(max(object$x_lb)),
                               .g(min(object$x_ub)), .g(max(object$x_ub)))
@@ -960,8 +976,8 @@ print.summary.clsp <- function(x, ...) {
   .print(x, c("kappaC", "kappaB", "kappaA", "rank"))
   if (!is.null(x$rmsa)) {
     .print(x, "rmsa")
-    .print(x,  c("i", "dkappaC", "dkappaB", "dkappaA",
-                 "dnrmse", "dzhat", "dz", "dx"),  "rmsa_")
+    .print(x, c("i", "dkappaC", "dkappaB", "dkappaA",
+                "dnrmse", "dzhat", "dz", "dx"), "rmsa_")
   }
   cat("\nGoodness of Fit:\n")
   .print(x, c("r2_partial", "nrmse", "nrmse_partial"))
@@ -1006,7 +1022,8 @@ print.summary.clsp <- function(x, ...) {
   .solve(tmp, final=object$final, alpha=alpha, r=object$r_max,
          rcond=object$rcond, tolerance=object$tolerance,
          bounds=object$bounds, slack_sign=object$slack_sign,
-         iteration_limit=object$iteration_limit, ...)
+         iteration_limit=object$iteration_limit,
+         cond_tolerance=object$cond_tolerance, ...)
 }
 .refit.failure <- function(status) {
   # reason of a failed diagnostic refit (NULL if it succeeded)
@@ -1057,7 +1074,7 @@ print.summary.clsp <- function(x, ...) {
            stop(.error(msg))
   if (length(pairs) > 0L && !(length(pairs) %in% c(1L, n_x)))
     stop(.error(msg))
-  lohi <- if (length(pairs) == 0L) matrix(c(-Inf, Inf), 1L)            else
+  lohi <- if (length(pairs) == 0L) matrix(c(-Inf, Inf), 1L)               else
           do.call(rbind, lapply(pairs, pair))
   if (any(lohi[, 1L] > lohi[, 2L])) stop(.error(msg))
   list(lb=rep_len(lohi[, 1L], n_x), ub=rep_len(lohi[, 2L], n_x))
@@ -1078,7 +1095,7 @@ print.summary.clsp <- function(x, ...) {
 .no.factor <- function(x, name="input") {
   # a factor would become its level codes (factor(c("red", "blue")) as 2,
   # 1), a date or time (Date, POSIXct, POSIXlt, difftime) the days or
-  # seconds since 1970 (or a count in the units of a difftime), and a
+  # seconds since 1970 (or a count in the units of a difftime) and a
   # complex number its real part; they signal a clspError at any depth of a
   # list or a data frame (list(list(1 + 2i)) lost its imaginary part in
   # unlist(), list(list(factor("a"))) became 1)
@@ -1199,9 +1216,9 @@ print.summary.clsp <- function(x, ...) {
 }
 .pyfloat <- function(x) {
   # Python's repr() of a float
-  vapply(x, function(v) if (is.nan(v)) "NaN"                             else
+  vapply(x, function(v) if (is.nan(v)) "NaN"                              else
                         if (v == round(v) && abs(v) < 1e16)
-                          sprintf("%.1f", v)                             else
+                          sprintf("%.1f", v)                              else
                         format(v, digits=15L), character(1L))
 }
 .summary <- function(v) {
@@ -1238,7 +1255,7 @@ print.summary.clsp <- function(x, ...) {
   }
 }
 .format <- function(x, width=10L) {
-  if (is.null(x))                        return(.pad("NULL", width, FALSE))
+  if (is.null(x)) return(.pad("NULL", width, FALSE))
   if (is.character(x) || is.logical(x) || is.integer(x))
     return(.pad(as.character(x), width, FALSE))
   if (is.na(x))

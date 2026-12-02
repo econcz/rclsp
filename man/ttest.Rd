@@ -36,8 +36,8 @@ of the random number generator of the session is restored afterwards.}
 default = \code{NULL}.
 Distribution for generating synthetic \code{b} vectors: a function
 accepting one integer argument \code{n} (e.g. \code{rnorm}), or one of
-\code{"normal"}, \code{"uniform"} (on \eqn{[-1, 1]}) and
-\code{"laplace"} (standard). Defaults to standard normal. Used only if
+\code{"normal"}, \code{"uniform"} (on \eqn{(-1, 1)}) and
+\code{"laplace"} (scale 1). Defaults to standard normal. Used only if
 \code{simulate} is \code{TRUE}.}
 
 \item{partial}{Logical, default = \code{FALSE}.
@@ -92,7 +92,7 @@ simulated values, not with their spread.
 ## AP (TM) 3 x 3 with known totals and five noisy known cells, x >= 0
 X     <- matrix(c(2, 1, 1,
                   0, 3, 2,
-                  1, 2, 3), 3, byrow = TRUE)         # true table
+                  1, 2, 3), 3, byrow = TRUE)        # true table
 cells <- c(1, 3, 5, 7, 9)                           # known cells (row-major)
 b     <- c(rowSums(X), colSums(X),
            as.vector(t(X))[cells] + c(0.2, -0.1, 0.1, 0, -0.2))

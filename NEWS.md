@@ -1,3 +1,43 @@
+# rclsp 3.0.1
+
+Version 3.0.1 fixes the defects found in an external review of version 3.0.0
+(as pyclsp 5.0.1).
+
+## Changed
+* Documentation: the README, the help pages (roxygen) and the comments were
+  fact-checked and restyled (shorter paragraphs and lists); the code, the
+  comments and the examples are wrapped at 80 characters. No change in
+  behavior.
+
+## Fixed
+* The bound tolerance of the bounded first step no longer has a floor of 1:
+  it is `tolerance`·max|`b`| / max|`A`·`Z`| in the units of z (`tolerance`
+  if `b` = 0) instead of `tolerance`·max(1, max|`b`| / max|`A`·`Z`|), which
+  was absolute for data in small units (e.g. a table in units of 10⁻⁹), so
+  that the bounded first step no longer depends on the units of the data (at
+  α = 1, nor does the estimate; for 0 < α < 1, the elastic-net estimate of
+  Step 2 depends on the units, since its L1 and L2 terms scale differently).
+  Found in an external review.
+* With `zero_diagonal = TRUE`, a `b` with more entries than the rows of `C`
+  and `M` raises an error ("b must have … rows (C and M; the … zero-diagonal
+  rows are appended), got ….") instead of dropping the surplus entries
+  without notice. Found in an external review.
+* `corr()` refits with the `cond_tolerance` of the fit (new attribute
+  `cond_tolerance`) instead of the default, so that the condition numbers of
+  the deletion fits use the cutoff of the baseline. Found in an external
+  review.
+* The error for an invalid `Z` says whether its shape is wrong or a `Z` of
+  the right shape is not symmetric and idempotent (within `tolerance`).
+* The check that `Z` is symmetric and idempotent is absolute, within
+  `tolerance` (the entries of a projector are at most 1 in absolute value):
+  a relative term of 10⁻⁵ (as in numpy's `allclose`) accepted e.g. `Z` =
+  0.999995 with `tolerance` = 10⁻¹², whose fit was *'optimal'* with ρ = 0
+  and a residual of 5·10⁻⁶. Found in an external review.
+* Documentation: the cutoff of the Gram-matrix route is squared on the
+  eigenvalues; `fixed` is the final working set of the first step (a free
+  variable can also end at a bound); the t-test p-values are descriptive
+  (the denominator is the Monte Carlo standard error).
+
 # rclsp 3.0.0
 
 Version 3.0.0 implements the methodology of pyclsp 5.0.0 (the Python

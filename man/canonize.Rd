@@ -26,8 +26,9 @@ canonize(
 construction. One of:
 \itemize{
 \item \code{'ap'}   or \code{'tm'}: allocation or tabular matrix problem.
-\item \code{'cmls'} or \code{'rp'}: constrained modular least squares or RP-type.
-\item \code{''}     or other: General CLSP problems (user-defined C and/or M).
+\item \code{'cmls'} or \code{'rp'}: constrained-model least squares or
+RP-type.
+\item \code{''}     or other: general CLSP problems (user-defined C and/or M).
 }}
 
 \item{C, S, M}{Numeric matrix or \code{NULL}. Blocks of the constraint
@@ -68,14 +69,14 @@ An updated object of class \code{"clsp"}.
 }
 \description{
 This method assembles the constraint matrix A from user-supplied or
-internally generated components — C, S, M, and Q — and assigns the
+internally generated components — C, S, M and Q — and assigns the
 corresponding right-hand side vector b. It is a required pre-step before
 solving a Convex Least Squares Programming (CLSP) problem and is called by
 \code{\link{clsp}}.
 }
 \details{
 Depending on the specified problem type, it can generate allocation,
-tabular matrix, or modular constraints and add optional soft model rows
+tabular matrix or modular constraints and add optional soft model rows
 for a zero diagonal. All missing blocks are padded to ensure
 conformability.
 }
