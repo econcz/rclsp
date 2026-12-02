@@ -1,7 +1,7 @@
 Package: rclsp
 Type: Package
 Title: A Modular Two-Step Convex Optimization Estimator for Ill-Posed Problems
-Version: 3.0.0
+Version: 3.0.1
 Authors@R: 
     c(
         person("Ilya", "Bolotov", email = "ilya.bolotov@vse.cz",

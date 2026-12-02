@@ -223,6 +223,9 @@ last < first) of the \code{S} block in \code{A}.}
 \item{\code{rcond}, \code{tolerance}, \code{iteration_limit},
 \code{final}, \code{alpha}, \code{bounds}, \code{slack_sign},
 \code{scale}}{The settings of the fit.}
+\item{\code{cond_tolerance}}{The relative cutoff of the condition
+numbers as supplied (\code{NULL} = the default), reused by the refits
+of \code{corr()}.}
 \item{\code{x_lb}, \code{x_ub}}{Lower and upper bounds on \code{x}
 (\eqn{\mp}\code{Inf} if unbounded).}
 \item{\code{zhat}, \code{zhat0}}{Step 1 estimate and the unbounded Step 1
@@ -350,9 +353,9 @@ fallback fails too, the last feasible point is kept with a warning. If
 \eqn{\mathbf{e}_M = \mathbf{b}_M - \mathbf{M}\mathbf{x}}, whose entries
 with \eqn{|e_i| \le} \code{tolerance} \eqn{\cdot \max(\|\mathbf{b}\|_2,
 \|\mathbf{M}\mathbf{x}\|_2)} are set to zero. The bound tolerance of
-Step 1 is \code{tolerance} \eqn{\cdot \max(1, \max|\mathbf{b}| /
-\max|\mathbf{A}\mathbf{Z}|)} (\eqn{\max|\mathbf{b}|} if
-\eqn{\mathbf{A}\mathbf{Z} = 0}) in the units of \eqn{\mathbf{z}} (divided
+Step 1 is \code{tolerance} \eqn{\cdot \max|\mathbf{b}| /
+\max|\mathbf{A}\mathbf{Z}|} (\eqn{\max|\mathbf{b}|} if
+\eqn{\mathbf{A}\mathbf{Z} = 0}, \code{tolerance} if \eqn{\mathbf{b} = 0}) in the units of \eqn{\mathbf{z}} (divided
 by \eqn{d_j} with \code{scale = TRUE}).
 
 \strong{Step 2.} If \code{final} is \code{TRUE}, \eqn{\mathbf{z}}

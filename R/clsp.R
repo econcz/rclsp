@@ -56,9 +56,9 @@
 #' \eqn{\mathbf{e}_M = \mathbf{b}_M - \mathbf{M}\mathbf{x}}, whose entries
 #' with \eqn{|e_i| \le} \code{tolerance} \eqn{\cdot \max(\|\mathbf{b}\|_2,
 #' \|\mathbf{M}\mathbf{x}\|_2)} are set to zero. The bound tolerance of
-#' Step 1 is \code{tolerance} \eqn{\cdot \max(1, \max|\mathbf{b}| /
-#' \max|\mathbf{A}\mathbf{Z}|)} (\eqn{\max|\mathbf{b}|} if
-#' \eqn{\mathbf{A}\mathbf{Z} = 0}) in the units of \eqn{\mathbf{z}} (divided
+#' Step 1 is \code{tolerance} \eqn{\cdot \max|\mathbf{b}| /
+#' \max|\mathbf{A}\mathbf{Z}|} (\eqn{\max|\mathbf{b}|} if
+#' \eqn{\mathbf{A}\mathbf{Z} = 0}, \code{tolerance} if \eqn{\mathbf{b} = 0}) in the units of \eqn{\mathbf{z}} (divided
 #' by \eqn{d_j} with \code{scale = TRUE}).
 #'
 #' \strong{Step 2.} If \code{final} is \code{TRUE}, \eqn{\mathbf{z}}
@@ -299,6 +299,9 @@
 #'   \item{\code{rcond}, \code{tolerance}, \code{iteration_limit},
 #'     \code{final}, \code{alpha}, \code{bounds}, \code{slack_sign},
 #'     \code{scale}}{The settings of the fit.}
+#'   \item{\code{cond_tolerance}}{The relative cutoff of the condition
+#'     numbers as supplied (\code{NULL} = the default), reused by the refits
+#'     of \code{corr()}.}
 #'   \item{\code{x_lb}, \code{x_ub}}{Lower and upper bounds on \code{x}
 #'     (\eqn{\mp}\code{Inf} if unbounded).}
 #'   \item{\code{zhat}, \code{zhat0}}{Step 1 estimate and the unbounded Step 1
@@ -790,6 +793,9 @@ clsp <- function(problem="", C=NULL, S=NULL, M=NULL, b=NULL, m=NULL, p=NULL,
         is.finite(cond_tolerance) && cond_tolerance >= 0 &&
         cond_tolerance < 1))
     stop(.error("cond_tolerance must be NULL or a finite number in [0, 1)."))
+  # kept for the refits of corr() (NULL: the internal cutoff)
+  object["cond_tolerance"] <- list(if (is.null(cond_tolerance)) NULL else
+                                     as.numeric(cond_tolerance))
   solver <- list(...)$solver                           # NULL: the default
   # one name, e.g. not c("OSQP", ...); a name that is not installed: fallback
   if (!is.null(solver) &&
@@ -863,13 +869,20 @@ clsp <- function(problem="", C=NULL, S=NULL, M=NULL, b=NULL, m=NULL, p=NULL,
   if (!is.null(slack_sign))      object$slack_sign      <- isTRUE(slack_sign)
   if (!is.null(scale))           object$scale           <- isTRUE(scale)
   tol      <- object$tolerance
-  if (nrow(object$Z) != ncol(object$Z) || nrow(object$Z) != n_col ||
-      !.allclose(object$Z, t(object$Z),          atol=tol) ||
-      !.allclose(object$Z %*% object$Z, object$Z, atol=tol))
+  if (nrow(object$Z) != ncol(object$Z) || nrow(object$Z) != n_col)
     stop(.error(sprintf(paste0("Matrix Z must be symmetric, idempotent and ",
                                "match the number of columns in A: expected ",
                                "(%d, %d), got (%d, %d)."), n_col, n_col,
                         nrow(object$Z), ncol(object$Z))))
+  # an absolute test (rtol = 0): the entries of a projector are at most 1
+  # in absolute value, and rtol = 1e-5 accepted, e.g. Z = 0.999995 for
+  # tolerance = 1e-12
+  if (!.allclose(object$Z, t(object$Z),          atol=tol, rtol=0) ||
+      !.allclose(object$Z %*% object$Z, object$Z, atol=tol, rtol=0))
+    stop(.error(sprintf(paste0("Matrix Z must be symmetric, idempotent and ",
+                               "match the number of columns in A: Z is ",
+                               "(%d, %d) but not symmetric and idempotent ",
+                               "(within tolerance)."), n_col, n_col)))
   # (x_lb), (x_ub) Bounds on x and, if signed, on the S-block slacks
   lohi        <- .bounds(object$bounds, n_x)
   object$x_lb <- lohi$lb
@@ -951,12 +964,14 @@ clsp <- function(problem="", C=NULL, S=NULL, M=NULL, b=NULL, m=NULL, p=NULL,
                                   object$b) / sv$d[keep])), ncol=1L)
     object$zhat0        <- d * u0
     # solve the bounded least-squares problem on A_k (BVLS); the bound
-    # tolerance tolerance·max(1, max|b| / max|A·Z|) is in the units of z
-    # (max|b| if A is of 0/1, e.g. a table) and converted to u (divided by d)
+    # tolerance tolerance·max|b| / max|A·Z| is in the units of z (max|b| if
+    # A is of 0/1, e.g. a table; 1 if b = 0) and converted to u (divided by
+    # d); no floor of 1, so that a table in units of 1e-9 is fitted as in
+    # units of 1
     a_max      <- max(c(abs(object$A %*% object$Z), 0))
     # A may carry units: C, b in 1e9 leave z as it is
-    s_z        <- max(1, max(c(abs(object$b), 0)) /
-                       (if (a_max > 0) a_max else 1))
+    s_z        <- max(c(abs(object$b), 0)) / (if (a_max > 0) a_max else 1)
+    if (!is.finite(s_z) || s_z <= 0) s_z <- 1
     if (bounded) {
       step1    <- .bvls(A_k, object$b, lb_u, ub_u, diag(object$Z) > 0.5,
                         object$tolerance, object$iteration_limit, U_k,
@@ -1396,7 +1411,7 @@ clsp <- function(problem="", C=NULL, S=NULL, M=NULL, b=NULL, m=NULL, p=NULL,
   # bounded least squares by CVXR (CLARABEL), snapped to the bounds and
   # re-solved on the free set; returns the estimate and its active mask.
   # The program is solved in v = x / s_x (s_x: the scale of each column,
-  # max(1, max|b| / max|A·Z|) / d) with the rows divided by f_r, so that
+  # max|b| / max|A·Z| / d, 1 / d if b = 0) with the rows divided by f_r, so that
   # CLARABEL's absolute tolerances (1e-12) apply to an order-1 problem
   b     <- as.numeric(b)
   U     <- if (is.null(U)) diag(1, nrow=nrow(A)) else U

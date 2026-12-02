@@ -125,6 +125,13 @@ canonize.clsp <- function(object, problem="", C=NULL, S=NULL, M=NULL, Q=NULL,
     # is a least-squares row: a known cell and x_kk = 0 are both kept)
     if (isTRUE(zero_diagonal)) {
       M_flag <- is.null(M) || length(M) == 0
+      # b holds the C and M rows only; the zeros are appended here
+      n_rhs  <- nrow(C) + (if (M_flag) 0L else NROW(M))
+      if (NROW(object$b) != n_rhs)
+        stop(.error(sprintf(paste0("b must have %d rows (C and M; the %d ",
+                                   "zero-diagonal rows are appended), got ",
+                                   "%d."), n_rhs, min(m, p),
+                            NROW(object$b))))
       M_diag <- matrix(0, nrow=min(m, p), ncol=m * p)
       for (k in seq_len(min(m, p))) M_diag[k, (k - 1) * p + k] <- 1
       M      <- if (M_flag) M_diag else rbind(M, M_diag)
@@ -1006,7 +1013,8 @@ print.summary.clsp <- function(x, ...) {
   .solve(tmp, final=object$final, alpha=alpha, r=object$r_max,
          rcond=object$rcond, tolerance=object$tolerance,
          bounds=object$bounds, slack_sign=object$slack_sign,
-         iteration_limit=object$iteration_limit, ...)
+         iteration_limit=object$iteration_limit,
+         cond_tolerance=object$cond_tolerance, ...)
 }
 .refit.failure <- function(status) {
   # reason of a failed diagnostic refit (NULL if it succeeded)
