@@ -24,7 +24,7 @@ NEWS.md under 3.0.0, 3.0.1 and 3.1.0.
 
 ## R CMD check results
 
-0 errors | 0 warnings | 0 notes
+0 errors | 0 warnings | 0 notes (locally)
 
 * Checked locally with `R CMD check --as-cran`, including the PDF manual,
   on macOS (arm64), R 4.5.3, CVXR 1.9.3, S7 1.0.0, highs 1.15.1.2.
