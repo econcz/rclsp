@@ -1,3 +1,14 @@
+## Resubmission
+
+This resubmission of 3.1.0 fixes the ERROR and the WARNING of the incoming
+pre-tests of 5 Dec 2026 (rclsp_3.1.0_20261205_001905). The help page of
+`clspError` quoted two error messages with the Unicode characters U+2265
+and U+2264 (greater-/less-than or equal to), which LaTeX could not typeset
+in the PDF manual. They are now written as `\eqn{\ge}{>=}` and
+`\eqn{\le}{<=}`; the PDF manual builds, and the local check now includes
+it. The NOTE on the possibly misspelled word "Bolotov" is a false
+positive: it is the author's surname in the reference in Description.
+
 ## Submission
 
 This is a major update of rclsp (3.1.0; the version on CRAN is 2.0.1, and
@@ -15,8 +26,8 @@ NEWS.md under 3.0.0, 3.0.1 and 3.1.0.
 
 0 errors | 0 warnings | 0 notes
 
-* Checked locally with `R CMD check --as-cran --no-manual` on macOS (arm64),
-  R 4.5.3, CVXR 1.9.3, S7 1.0.0, highs 1.15.1.2.
+* Checked locally with `R CMD check --as-cran`, including the PDF manual,
+  on macOS (arm64), R 4.5.3, CVXR 1.9.3, S7 1.0.0, highs 1.15.1.2.
 * The test suite also passes with R 4.5.3 on Windows 11 and on Linux
   (aarch64).
 * Changed import: CVXR (>= 1.9.3), because CVXR 1.8.2 fails with S7 1.0.0.

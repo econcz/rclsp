@@ -99,8 +99,8 @@ string).} A \code{solver} that is not one string, e.g.
 > 1"), \code{NA} or a number; the case does not matter
 (\code{"clarabel"}), and a name that is not installed leads to the
 fallback to zhat with a warning.
-\item \strong{Number of refinement iterations r must be ≥ 1.} Invalid
-\code{r}.
+\item \strong{Number of refinement iterations r must be \eqn{\ge}{>=} 1.}
+Invalid \code{r}.
 \item \strong{iteration_limit must be a positive whole number.} An
 \code{iteration_limit} that is not a single, finite whole number
 >= 1 (e.g. \code{0}, \code{1.5}, \code{NA}, \code{"a"}); values
@@ -110,10 +110,10 @@ above \code{.Machine$integer.max} are stored as
 number of columns in A: ....} \code{Z} acts on all columns of
 \code{A} (x and the slacks of \code{S}), so it is (n + s) x (n + s).
 \item \strong{bounds must be NULL, a (lo, hi) pair, or a sequence of
-... (or 1) (lo, hi) pairs with lo ≤ hi.} Malformed \code{bounds},
-\code{NaN}, lo > hi, lo = \code{Inf} or hi = \code{-Inf} (which
-admit no finite value and failed later, with "Pseudoinverse estimate
-zhat failed." or an internal R error).
+... (or 1) (lo, hi) pairs with lo \eqn{\le}{<=} hi.} Malformed
+\code{bounds}, \code{NaN}, lo > hi, lo = \code{Inf} or hi =
+\code{-Inf} (which admit no finite value and failed later, with
+"Pseudoinverse estimate zhat failed." or an internal R error).
 \item \strong{bounds must be real, not complex.} A complex endpoint in
 \code{bounds} (also with a zero imaginary part, and at any depth of a
 list of pairs), which would lose its imaginary part.
