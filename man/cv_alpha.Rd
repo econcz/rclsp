@@ -32,7 +32,10 @@ seed to override the stored one (as in \code{\link{ttest}}).}
 
 \item{refit}{Logical, default = \code{FALSE}. If \code{TRUE} and the
 result is informative, the model is refitted with the best
-\eqn{\alpha} (returned as \code{model}).}
+\eqn{\alpha} and the fitted settings (\code{cond_tolerance} and the CVXR
+solver and its options included; at an \eqn{\alpha} with another
+default solver, the options only if \code{solver} was given) and
+returned as \code{model}.}
 
 \item{...}{Not used.}
 }
@@ -52,8 +55,9 @@ is invalid).}
 \item{failures}{Failed fold fits, a list of
 \code{list(alpha, fold, reason)} (folds are 1-based).}
 \item{fits}{Fold fits, a list of
-\code{list(alpha, fold, solver, retry, valid)} (\code{retry}: reason
-of a CLARABEL retry or \code{NULL}).}
+\code{list(alpha, fold, solver, retry, valid)} (\code{retry}: the
+reasons of the Step 2 retries, or the reason of the fold fit's retry
+with CLARABEL, or \code{NULL}).}
 \item{model}{The model refitted with the best \eqn{\alpha} if
 \code{refit} is \code{TRUE} and the result is informative, otherwise
 the unchanged model; its element \code{cv_alpha_result} holds the
@@ -68,13 +72,19 @@ The M rows are split at random into \code{folds} folds; the C rows are never
 held out. For each fold and each candidate \eqn{\alpha}, the model is
 refitted without the held-out rows with the fitted settings (\code{final},
 \code{r}, \code{rcond}, \code{Z}, \code{tolerance}, \code{iteration_limit},
-\code{cond_tolerance}, \code{bounds}, \code{slack_sign}, \code{scale}),
+\code{cond_tolerance}, \code{bounds}, \code{slack_sign}, \code{scale}) and
+the CVXR solver and its options of the fit (\code{solver_args}; options
+given without \code{solver} only at an \eqn{\alpha} with the default solver
+of the fit, OSQP for \eqn{\alpha = 1} and CLARABEL for \eqn{\alpha < 1},
+since the settings of one solver are rejected by another; options that the
+solver rejects by their name are dropped, as in \code{\link{corr}}),
 \eqn{b_M} of the held-out rows is predicted by \eqn{M x} and the root mean
 squared prediction error (RMSE) is recorded. Every fold fit is checked: it is
 valid only if its Step 1 is \code{"converged"} or \code{"bvls fallback"} and
 its Step 2 is not a fallback to \code{zhat}. A failed fold fit is retried
-once with CLARABEL; an \eqn{\alpha} with a failed fold is invalid (\code{NaN}
-scores, excluded from the selection, a warning).
+once with CLARABEL (the reason of the failure in \code{fits}); an
+\eqn{\alpha} with a failed fold is invalid (\code{NaN} scores, excluded from
+the selection, a warning).
 }
 \details{
 The result is not informative (\code{best = 1}, a warning, no refit) if
@@ -84,8 +94,10 @@ diagonal (Step 2 then returns \code{zhat} for every \eqn{\alpha}), all
 \eqn{\alpha} give the same mean RMSE (relative difference
 \eqn{\le} \code{tolerance}) or fewer than two \eqn{\alpha} are valid
 (\code{best = NaN} if no \eqn{\alpha} or \eqn{\alpha = 1} is invalid).
-Ties, up to the same relative difference, are resolved in favor of the
-largest valid candidate (\eqn{\alpha = 1} if it is valid).
+The largest valid candidate (\eqn{\alpha = 1} if it is valid) is selected
+if its mean RMSE lies within that relative difference of the smallest one;
+otherwise the \eqn{\alpha} with the smallest mean RMSE is, so that between
+other candidates equal up to rounding the choice can depend on rounding.
 
 The scores assume that holding out random M rows is appropriate:
 time-dependent data need a suitable split design (not provided), and

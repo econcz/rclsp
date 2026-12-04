@@ -66,11 +66,19 @@ summarizing the overall angular alignment of the constraint block.
 Each deletion is followed by a refit with the fitted settings (\code{final},
 \code{alpha}, \code{r}, \code{rcond}, \code{Z}, \code{tolerance},
 \code{iteration_limit}, \code{cond_tolerance}, \code{bounds},
-\code{slack_sign}, \code{scale}), i.e. \eqn{k} refits for \eqn{k} constraint
-rows. Warnings raised by the individual refits are suppressed; instead,
-refits whose Step 1 did not converge (neither \code{"converged"} nor
-\code{"bvls fallback"}) or whose Step 2 fell back to \code{zhat} are counted
-and reported by one summary warning with their count and reasons.
+\code{slack_sign}, \code{scale}) and the CVXR solver and its options of the
+fit (\code{solver_args}, see \code{\link{clsp}}), i.e. \eqn{k} refits for
+\eqn{k} constraint rows. Options that the solver of a refit rejects by
+their name (R's "unused argument", e.g. an OSQP setting given at a fit that
+called no solver and passed to CLARABEL) are dropped for the refits, and
+\code{solver} is kept; other errors (e.g. for a value out of range) still
+make the refits fail. Warnings raised by the individual refits are
+suppressed; instead, refits whose Step 1 did not converge (neither
+\code{"converged"} nor \code{"bvls fallback"}) or whose Step 2 fell back to
+\code{zhat} are counted and reported by one summary warning with their
+count and reasons. The row norms and the norms of \eqn{\hat{z}}, \eqn{z}
+and \eqn{x} are computed without overflow or underflow (each vector scaled
+by the power of 2 of its largest entry, exactly).
 }
 \examples{
 ## AP (TM) 3 x 3 with known totals and five noisy known cells, x >= 0

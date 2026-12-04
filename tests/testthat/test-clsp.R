@@ -1,11 +1,12 @@
-# Regression and acceptance tests for rclsp 3.0.1 (the methodology of
-# pyclsp 5.0.1), ported from tests/test_clsp.py; the references are
+# Regression and acceptance tests for rclsp 3.1.0 (the methodology of
+# pyclsp 5.1.0), ported from tests/test_clsp.py; the references are
 # computed with base R (enumeration of active sets, SVD) or fixed values
 source(test_path("fixtures", "bvls_cases.R"))
+source(test_path("fixtures", "cases_510.R"))
 
 # 0. Package under test
-test_that("the package version is 3.0.1", {
-  expect_identical(as.character(utils::packageVersion("rclsp")), "3.0.1")
+test_that("the package version is 3.1.0", {
+  expect_identical(as.character(utils::packageVersion("rclsp")), "3.1.0")
 })
 
 # 1. Canonical form
@@ -597,11 +598,9 @@ test_that("cv_alpha() selects alpha and refits the model", {
 test_that("a failed alpha is excluded from cv_alpha()", {
   ref   <- cv_alpha(.cv_ap(0), folds=4, seed=1)
   solve <- rclsp:::.step2.solve
-  local_mocked_bindings(.step2.solve=function(A, w, u0, lb, ub, alpha,
-                                              solver, args=list(), f_b=1,
-                                              s_u=1) {
+  local_mocked_bindings(.step2.solve=function(..., alpha, solver) {
     if (alpha == 0) stop("injected failure")           # L1 always fails
-    solve(A, w, u0, lb, ub, alpha, solver, args, f_b=f_b, s_u=s_u)
+    solve(..., alpha=alpha, solver=solver)
   })
   out   <- .warns(cv_alpha(.cv_ap(0), folds=4, seed=1))
   r     <- out$value
@@ -624,14 +623,15 @@ test_that("a failed fold fit is retried with CLARABEL", {
   solve <- rclsp:::.step2.solve
   state <- new.env()
   state$n <- 0L
-  local_mocked_bindings(.step2.solve=function(A, w, u0, lb, ub, alpha,
-                                              solver, args=list(), f_b=1,
-                                              s_u=1) {
-    if (alpha == 0) {                                  # first try fails
+  # the first fold fit fails: both CLARABEL tries of Step 2 (the second
+  # with static_regularization_constant = 1e-12, 5.1.0), then the refit
+  # with solver = "CLARABEL" succeeds
+  local_mocked_bindings(.step2.solve=function(..., alpha, solver) {
+    if (alpha == 0) {
       state$n <- state$n + 1L
-      if (state$n %% 2L == 1L) stop("injected failure")
+      if (state$n %% 3L != 0L) stop("injected failure")
     }
-    solve(A, w, u0, lb, ub, alpha, solver, args, f_b=f_b, s_u=s_u)
+    solve(..., alpha=alpha, solver=solver)
   })
   ref <- suppressWarnings(cv_alpha(.cv_ap(0), folds=4, seed=1))
   out <- .warns(cv_alpha(.cv_ap(0), folds=4, seed=1))
@@ -708,11 +708,9 @@ test_that("Ridge solutions are accurate and retried with CLARABEL", {
   c     <- do.call(clsp, kw)
   expect_true(c$status$solver == "OSQP" && is.null(c$status$retry))
   solve <- rclsp:::.step2.solve
-  local_mocked_bindings(.step2.solve=function(A, w, u0, lb, ub, alpha,
-                                              solver, args=list(), f_b=1,
-                                              s_u=1) {
+  local_mocked_bindings(.step2.solve=function(..., solver) {
     if (solver == "OSQP") stop("injected failure")
-    solve(A, w, u0, lb, ub, alpha, solver, args, f_b=f_b, s_u=s_u)
+    solve(..., solver=solver)
   })
   out   <- .warns(do.call(clsp, kw))
   c     <- out$value
@@ -737,10 +735,8 @@ test_that("Ridge solutions are accurate and retried with CLARABEL", {
 test_that("an inaccurate OSQP solution is retried or kept if verified", {
   kw    <- list(C=A_KKT, b=B_KKT, bounds=c(0, NA), alpha=1)
   solve <- rclsp:::.step2.solve
-  local_mocked_bindings(.step2.solve=function(A, w, u0, lb, ub, alpha,
-                                              solver, args=list(), f_b=1,
-                                              s_u=1) {
-    out <- solve(A, w, u0, lb, ub, alpha, solver, args, f_b=f_b, s_u=s_u)
+  local_mocked_bindings(.step2.solve=function(..., solver) {
+    out <- solve(..., solver=solver)
     if (solver == "OSQP") out$status <- "optimal_inaccurate"
     out
   })
@@ -750,11 +746,9 @@ test_that("an inaccurate OSQP solution is retried or kept if verified", {
   expect_true(c$status$final == "optimal" && c$status$solver == "CLARABEL")
   expect_identical(c$status$retry, "OSQP: status optimal_inaccurate")
   expect_true(.close(c$x, c(1, 0), 1e-7))
-  local_mocked_bindings(.step2.solve=function(A, w, u0, lb, ub, alpha,
-                                              solver, args=list(), f_b=1,
-                                              s_u=1) {
+  local_mocked_bindings(.step2.solve=function(..., solver) {
     if (solver == "CLARABEL") stop("injected failure")
-    out <- solve(A, w, u0, lb, ub, alpha, solver, args, f_b=f_b, s_u=s_u)
+    out <- solve(..., solver=solver)
     out$status <- "optimal_inaccurate"
     out
   })
@@ -763,6 +757,11 @@ test_that("an inaccurate OSQP solution is retried or kept if verified", {
   expect_length(out$msg, 0L)
   expect_true(c$status$final == "optimal_inaccurate" &&
               c$status$solver == "OSQP" && .close(c$x, c(1, 0), 1e-7))
+  # both CLARABEL tries (the second with static_regularization_constant =
+  # 1e-12) failed (5.1.0)
+  expect_identical(c$status$retry, paste0("OSQP: status optimal_inaccurate; ",
+                                          "CLARABEL: SolverError: injected ",
+                                          "failure"))
 })
 
 test_that("corr() and ttest() count the failed refits", {
@@ -910,21 +909,130 @@ test_that("an infeasible anchor is projected exactly (polish)", {
       expect_identical(c$status$polish, c$status$solver != ANCHOR)
       expect_lte(max(abs(c$z - ref)), 1e-12)
     }
-  expect_false(do.call(clsp, utils::modifyList(kw,
-                                               list(alpha=0.5)))$status$polish)
+  c  <- do.call(clsp, utils::modifyList(kw, list(alpha=0.5)))
+  # exact for alpha < 1 too (5.1.0; 3.0.1: not applied, polish FALSE)
+  expect_true(isTRUE(c$status$polish) && .close(c$x, c(0.5, 2.25), 1e-13))
   expect_null(do.call(clsp, utils::modifyList(kw,
                                               list(final=FALSE)))$status$polish)
 })
 
-test_that("a polish that fails the KKT signs keeps the solver solution", {
+test_that("the exact polish meets small blocks next to large ones", {
+  # two independent blocks, 3 next to 2e8: the solver meets the KKT
+  # conditions relative to the large terms, and the small block was off
+  # by 0.67 at alpha = 0.35 ('optimal', no warning); the exact polish
+  # (alpha < 1) and the alpha = 1 polish return the block's own optimum,
+  # (1.5, 1.5)
+  A  <- rbind(c(1, 1, 0, 0), c(0, 0, 1, 1))
+  kw <- list(C=A, b=c(3, 2e8),
+             bounds=list(c(0, 2), c(0, NA), c(0, 0), c(0, 3e8)))
+  for (s in list(list(), list(solver="CLARABEL"), list(solver="SCS")))
+    for (alpha in c(0, 0.1, 0.35, 0.5, 0.9, 1)) {
+      out <- .warns(do.call(clsp, c(kw, list(alpha=alpha), s)))
+      c   <- out$value
+      tag <- paste(c(unlist(s), alpha, c$status$final, out$msg),
+                   collapse=" ")
+      expect_true(length(out$msg) == 0L && c$status$final == "optimal",
+                  info=tag)
+      expect_true(.close(c$x[1:2], c(1.5, 1.5), 1e-12), info=tag)
+      expect_true(isTRUE(c$status$polish), info=tag)
+    }
+  # 2e14 with x <= 1 (z* = (1, 2)): tolerances in the scale of the large
+  # terms (10·n·eps·s_u = 1.8 for a cell, 30·eps·||b|| = 1.3 for a row)
+  # put y on its anchor 1.5 and missed x + y = 3 by 0.5; every row, cell
+  # and condition is now held to its own terms, also next to 1000
+  # columns fixed at 0 (n = 1004) at 2e12
+  kw <- list(C=A, b=c(3, 2e14),
+             bounds=list(c(0, 1), c(0, NA), c(0, 0), c(0, 3e14)))
+  for (alpha in c(0, 0.35, 0.5, 0.9)) {
+    out <- .warns(do.call(clsp, c(kw, list(alpha=alpha))))
+    c   <- out$value
+    expect_true(length(out$msg) == 0L && isTRUE(c$status$polish),
+                info=alpha)
+    expect_true(.close(c$x[1:2], c(1, 2), 1e-12), info=alpha)
+  }
+  kw <- list(C=cbind(A, matrix(0, 2L, 1000L)), b=c(3, 2e12),
+             bounds=c(list(c(0, 1), c(0, NA), c(0, 0), c(0, 3e12)),
+                      rep(list(c(0, 0)), 1000L)))
+  for (alpha in c(0, 0.5)) {
+    out <- .warns(do.call(clsp, c(kw, list(alpha=alpha))))
+    c   <- out$value
+    expect_true(length(out$msg) == 0L && isTRUE(c$status$polish),
+                info=alpha)
+    expect_true(.close(c$x[1:2], c(1, 2), 1e-12), info=alpha)
+  }
+  # a zero column sum of a 2 x 3 table at alpha = 0 (A_k a truncated SVD
+  # of rank 4): the simplex-like step was refused for noise of 1.7e-16 in
+  # the row of the two cells fixed at 0, and the solver's 9.3e-13 off a
+  # bound was kept; z* = (0, 2, 6, 0, 0, 2), unique
+  out <- .warns(clsp(problem="ap", m=2, p=3, b=c(8, 2, 0, 2, 8),
+                     bounds=c(0, NA), alpha=0))
+  c   <- out$value
+  expect_true(length(out$msg) == 0L && isTRUE(c$status$polish))
+  expect_true(.close(t(c$x), c(0, 2, 6, 0, 0, 2), 1e-12))
+  # a tiny alpha: the step's part (1 - alpha)/(2·alpha)·s, of 5e11 at
+  # alpha = 1e-12, cancelled against the anchor (x3, x4 split by 1.8e-4);
+  # the tie of the equal columns x3, x4 is now exact (z* = (7.5, 4, 3.75,
+  # 3.75))
+  kw <- list(C=rbind(c(1, 2, 1, 1, 0, 0, 0), c(0, 2, 2, 2, 0, 0, 0),
+                     c(0, 0, 0, 0, 1, 2, 2)),
+             b=c(23, 23, 8246328410),
+             bounds=c(list(c(NA, NA), c(0, 4)), rep(list(c(0, NA)), 5L)))
+  for (s in list(list(), list(solver="SCS")))
+    for (alpha in c(1e-12, 1e-8, 1e-6)) {
+      out <- .warns(do.call(clsp, c(kw, list(alpha=alpha), s)))
+      c   <- out$value
+      tag <- paste(c(unlist(s), alpha), collapse=" ")
+      expect_true(length(out$msg) == 0L && isTRUE(c$status$polish),
+                  info=tag)
+      expect_true(.close(c$x[1:4], c(7.5, 4, 3.75, 3.75), 1e-12), info=tag)
+    }
+  # 8.2e15: the clipped anchor missed both rows of 23 by 5.8 and was
+  # returned as 'none (anchor feasible)', since every row was held only
+  # to the floor 30·eps·||b||_2 = 55 (which also counted the row
+  # 2·(x_2 + x_3 + x_4) = 23 as held at 0); every row is now held to its
+  # own terms, and the least-squares solves of Step 1 are refined in the
+  # rows (with OpenBLAS, zhat met the rows of 23 only to eps·L); z* is
+  # (7.5, 4, 3.75, 3.75) for every alpha > 0 and every L
+  kw$b <- c(23, 23, 8246328410e6)
+  for (alpha in c(0.35, 1)) {
+    out <- .warns(do.call(clsp, c(kw, list(alpha=alpha))))
+    c   <- out$value
+    expect_true(length(out$msg) == 0L && c$status$final == "optimal",
+                info=alpha)
+    expect_true(c$status$solver != ANCHOR, info=alpha)
+    expect_true(.close(c$x[1:4], c(7.5, 4, 3.75, 3.75), 1e-12), info=alpha)
+    expect_true(.close(kw$C[1:2, ] %*% c$zhat, c(23, 23), 1e-12),
+                info=alpha)
+  }
+  # from a verified point that is not optimal (as in the next test, at
+  # alpha = 0.5), the polish reaches z* = (0.5, 2.25)
+  kw    <- list(C=matrix(c(1, 2), 1L), b=5,
+                bounds=list(c(0, 0.5), c(0, NA)), alpha=0.5)
+  y     <- .in_y(kw, c(0, 2.5))
+  solve <- rclsp:::.step2.solve
+  out   <- with_mocked_bindings(.warns(do.call(clsp, kw)),
+                                .step2.solve=function(...) {
+                                  out       <- solve(...)
+                                  out$value <- matrix(y, ncol=1L)
+                                  out
+                                })
+  c     <- out$value
+  expect_true(length(out$msg) == 0L && isTRUE(c$status$polish))
+  expect_true(.close(c$x, c(0.5, 2.25), 1e-13))
+})
+
+test_that("a polish that fails the KKT signs is repaired exactly", {
+  kw  <- list(C=matrix(c(1, 2), 1L), b=5, bounds=list(c(0, 0.5), c(0, NA)),
+              alpha=1)
+  y   <- .in_y(kw, c(0, 2.5))
   local_mocked_bindings(.step2.solve=function(...)     # verified, not optimal
-    list(status="optimal", value=matrix(c(0, 2.5), ncol=1L)))
-  out <- .warns(clsp(C=matrix(c(1, 2), 1L), b=5,
-                     bounds=list(c(0, 0.5), c(0, NA)), alpha=1))
+    list(status="optimal", value=matrix(y, ncol=1L)))
+  out <- .warns(do.call(clsp, kw))
   c   <- out$value
   expect_true(length(out$msg) == 0L && c$status$final == "optimal")
-  expect_false(c$status$polish)                        # KKT signs fail
-  expect_true(.close(c$x, c(0, 2.5), 0))               # solver result kept
+  # the active-set polish: the KKT signs fail; the exact polish then
+  # repairs it (5.0.1: the solver result (0, 2.5) kept, polish FALSE)
+  expect_true(isTRUE(c$status$polish) && .close(c$x, c(0.5, 2.25), 1e-13))
 })
 
 test_that("ttest() with a constant b returns NaN p-values", {
@@ -938,6 +1046,18 @@ test_that("ttest() with a constant b returns NaN p-values", {
                                               "p_two_sided")]))))
     expect_true(is.infinite(out$value$nrmse))
   }
+})
+
+test_that("ttest() computes the right tail directly", {
+  # p_one_right was 1 - p_one_left, which is 0 for a large t (in pyclsp,
+  # t = 12.9 and P(T >= t) = 5.6e-37; found in an external review)
+  c <- clsp(C=rbind(c(1, 1, 1), c(.2, -.1, -.1)), b=c(3, .6),
+            bounds=c(0, 4), rcond=.2)
+  t <- ttest(c, sample_size=2000, seed=8)
+  expect_true(t$p_one_right > 0 && t$p_one_right < 1e-30)
+  expect_true(.all_close(t$p_two_sided, 2 * t$p_one_right, rtol=1e-9,
+                         atol=0))
+  expect_true(.all_close(t$p_one_left, 1))
 })
 
 # 19. Verification of the clipped anchor and soft zero-diagonal rows
@@ -1170,9 +1290,10 @@ test_that("a Step 2 result worse than zhat is rejected", {
   # larger objective falls back to zhat with a warning
   kw  <- list(C=matrix(1, 1L, 3L), b=1,
               bounds=list(c(0, NA), c(0, NA), c(0.5, NA)), alpha=1)
-  # feasible, not minimal
+  # feasible, not minimal (in the units of the Step 2 variable y)
+  y   <- .in_y(kw, c(0.5, 0, 0.5))
   local_mocked_bindings(.step2.solve=function(...)
-    list(status="optimal", value=c(0.5, 0, 0.5)))
+    list(status="optimal", value=y))
   out <- .warns(do.call(clsp, kw))
   expect_true(startsWith(out$value$status$final, "fallback: objective"))
   expect_true(any(grepl("exceeds that of zhat", out$msg)))
@@ -1251,6 +1372,17 @@ test_that("complex, empty and malformed inputs signal a clspError", {
     list(quote(clsp(C=diag(2), b=c(1, 2), bounds=array(0, c(2, 2, 2)))),
          "non-empty"),
     list(quote(clsp(C=list(1, c(2, 3)), b=c(1, 2))), "not ragged"),
+    # a complex endpoint, also nested, and lo = Inf (3.0.1: "Pseudoinverse
+    # estimate zhat failed."); pyclsp's endpoint beyond the float range
+    # (10^400) is Inf in R, i.e. unbounded
+    list(quote(clsp(C=diag(2), b=c(1, 2), bounds=list(c(0, 2 + 7i)))),
+         "bounds must be real"),
+    list(quote(clsp(C=diag(2), b=c(1, 2), bounds=list(list(0, 2i)))),
+         "bounds must be real"),
+    list(quote(clsp(C=diag(2), b=c(1, 2), bounds=c(Inf, NA))),
+         "lo \u2264 hi"),
+    list(quote(clsp(C=diag(2), b=c(1, 2), bounds=c(NA, -Inf))),
+         "lo \u2264 hi"),
     list(quote(rclsp:::.solve(fit(), b=c(1i, 1))),   "b must be real"),
     list(quote(ttest(fit(), seed="bad")),            "seed must be NULL"),
     list(quote(ttest(fit(), simulate="no")),         "simulate must be TRUE"),
@@ -1658,4 +1790,880 @@ test_that("the projector check is absolute", {
   Z <- P %*% solve(crossprod(P), t(P))
   m <- clsp(C=diag(3), b=c(1, 2, 3), Z=Z)
   expect_equal(as.numeric(m$z), as.numeric(Z %*% c(1, 2, 3)), tolerance=1e-8)
+})
+
+# 5.1.0 (3.1.0): small components next to large ones (componentwise
+# KKT tolerances of the bounded Step 1, row check of the polish, Step 2
+# in the correction from zhat) and the settings of the diagnostic
+# refits
+test_that("a redundant upper bound keeps the unique table", {
+  # row totals = column totals = known diagonal = (S, 1, 1, 1): x >= 0
+  # forces the off-diagonal cells to 0, so diag(d) is the only solution
+  # (an exact fit, the bounded least-squares minimizer); an upper bound
+  # of 2S excludes no feasible table (3.0.1: with (0, 2S) the unit cells
+  # were 0, rho 3, 'converged'/'optimal')
+  for (S in c(1e4, 1e8, 1e9)) {
+    d <- c(S, 1, 1, 1)
+    A <- rbind(.ap_matrix(4, 4), diag(16)[c(1, 6, 11, 16), ])
+    b <- c(d, d, d)
+    expect_identical(as.numeric(A %*% as.numeric(t(diag(d)))), b)
+    t <- max(1e-6, 1e-14 * S)                          # rounding of S
+    for (bounds in list(c(0, NA), c(0, 2 * S), c(0, 1e3 * S))) {
+      m   <- clsp(problem="ap", m=4, p=4, M=diag(16)[c(1, 6, 11, 16), ],
+                  b=b, bounds=bounds)
+      tag <- paste(S, bounds[2])
+      expect_identical(m$status$step1, "converged", info=tag)
+      expect_lt(.rel_err(m$zhat, t(diag(d))), t)
+      expect_lt(.rel_err(m$x, diag(d)), t)
+      expect_lt(m$rho, 1e-6 * max(1, S * 1e-8))
+    }
+  }
+})
+
+test_that("Step 1 releases a small component next to a large one", {
+  # C = I_2, b = (1e8, 1), 0 <= x <= 2e8: x_2 = 1 starts fixed at 0 with a
+  # KKT violation of 1, below 3.0.1's tol_g = 1.49 (zhat (1e8, 0), rho 1)
+  m <- clsp(C=diag(2), b=c(1e8, 1), bounds=c(0, 2e8), final=FALSE)
+  expect_lt(.rel_err(m$zhat, c(1e8, 1)), 1e-12)
+  expect_lt(.rel_err(m$x, c(1e8, 1)), 1e-12)
+  # a common rescaling of C and b leaves the estimate unchanged (3.0.1:
+  # (6e7, 1) at c = 1, (6e7, 0) at c = 1e-6)
+  for (cf in c(1, 1e-6, 1e6)) {
+    m <- clsp(C=cf * diag(2), b=cf * c(6e7, 1), bounds=c(0, 1.2e8),
+              final=FALSE)
+    expect_lt(.rel_err(m$zhat, c(6e7, 1)), 1e-9)
+  }
+})
+
+test_that("Step 1 fixes a clipped component and solves again", {
+  # rows x_1 = -1, x_2 = 1, x_1 + x_2 = 0, x_3 = S, x >= 0: the
+  # least-squares step gives x_1 = -1, within 3.0.1's tol_b at S >= 1e8;
+  # x_1 was clipped but kept free, so x_2 stayed at 1 instead of 0.5 (rho
+  # 1.414 instead of sqrt(1.5))
+  C <- rbind(c(1, 0, 0), c(0, 1, 0), c(1, 1, 0), c(0, 0, 1))
+  for (S in c(1e6, 1e8, 1e9)) {
+    b   <- c(-1, 1, 0, S)
+    ref <- .bounded_ls(C, b, rep(0, 3), rep(Inf, 3))
+    expect_lt(.rel_err(ref$z, c(0, 0.5, S)), 1e-9)
+    m   <- clsp(C=C, b=b, bounds=c(0, NA), final=FALSE)
+    expect_identical(m$status$step1, "converged", info=S)
+    expect_lt(.rel_err(m$zhat, c(0, 0.5, S)), 1e-9)
+    r   <- sqrt(sum((b - C %*% m$zhat)^2))             # rho of Step 1
+    expect_true(abs(r - sqrt(1.5)) < 1e-9 && abs(ref$res - r) < 1e-9,
+                info=S)
+  }
+})
+
+test_that("Step 1 has the rounding level of the terms", {
+  # the rounding level of the gradient follows the terms of A·z - b,
+  # || |A|·|z| ||_2 + ||b||_2: a large z_2 on a short column (x_1 - e·x_2
+  # = -1 needs x_2 = 1/e) must not hide x_3 = beta (||A||_F·||z||_2 would
+  # give 0)
+  for (eb in list(c(1e-9, 1e-6), c(1e-12, 1e-3))) {
+    m <- clsp(C=rbind(c(1, -eb[1], 0), c(0, 0, 1)), b=c(-1, eb[2]),
+              final=FALSE, bounds=list(c(0, 1e15), c(0, 1e15), c(0, 1)))
+    expect_identical(m$status$step1, "converged", info=eb[1])
+    expect_lt(abs(m$zhat[3, 1] - eb[2]), 1e-6 * eb[2])
+  }
+  # ... nor the fix of a clipped component: rows x_1 = -d, x_2 = d,
+  # x_1 + x_2 = 0, x_3 = 1e8 and x_4 - 1e-12·x_5 = -1, x_4 <= 1 (x_2 =
+  # d / 2), its three blocks split (by default) and solved whole (.SPLIT
+  # = Inf)
+  C <- matrix(0, 5L, 5L)
+  C[cbind(c(1, 2, 3, 3, 4, 5, 5), c(1, 2, 1, 2, 3, 4, 5))] <-
+    c(1, 1, 1, 1, 1, 1, -1e-12)
+  for (split in c(rclsp:::.SPLIT, Inf)) {
+    m <- with_mocked_bindings(
+      clsp(C=C, b=c(-1e-3, 1e-3, 0, 1e8, -1), final=FALSE,
+           bounds=c(rep(list(c(0, NA)), 3L), list(c(0, 1), c(0, NA)))),
+      .SPLIT=split)
+    expect_identical(m$status$step1, "converged", info=split)
+    expect_lt(abs(m$zhat[2, 1] - 5e-4), 1e-9)
+  }
+  # no overflow of ||b||_2 above ~1e154 (f_j = tol_j = Inf would accept
+  # the start point as 'converged')
+  m <- suppressWarnings(clsp(C=diag(2), b=c(1e155, 2e155),
+                             bounds=c(0, 3e155), final=FALSE))
+  expect_lt(.rel_err(m$zhat / 1e155, c(1, 2)), 1e-12)
+  # rounding noise at the exact zeros of a table is clipped, not fixed
+  # and solved again (one extra solve per zero cell would be 7-14 times
+  # slower); the solves counted: those of .bvls and kappaB's
+  X    <- matrix(cases_510$table20, 20L, byrow=TRUE)
+  n_ls <- 0L
+  f    <- rclsp:::.pinv
+  m    <- with_mocked_bindings(
+    clsp(problem="ap", m=20, p=20, M=diag(400), final=FALSE,
+         b=c(rowSums(X), colSums(X), as.numeric(t(X))), bounds=c(0, NA)),
+    .pinv=function(x) {
+      n_ls <<- n_ls + 1L
+      f(x)
+    })
+  expect_true(m$status$step1 == "converged" && n_ls <= 3L, info=n_ls)
+  expect_lt(.rel_err(m$x, X), 1e-9)
+})
+
+test_that("the polish checks every row in its own terms", {
+  # 2 x 2 table, row totals (1e8 + 1, 1e7), column totals (1, 1.1e8),
+  # x >= 0: the solver solution is accurate, but 3.0.1's polish fixed
+  # x_11 ~ 1 at 0 (within tol_v = 1.2e4 of the bound) and accepted the
+  # result normwise, so that the column total 1 was fitted as 0; the
+  # small cells come from the polish (the unknowns of the unmet rows are
+  # released), not from the accuracy of the solver
+  for (kw in list(list(), list(polishing=FALSE), list(solver="CLARABEL"))) {
+    b <- c(1e8 + 1, 1e7, 1, 1.1e8)
+    m <- do.call(clsp, c(list(problem="ap", m=2, p=2, b=b, bounds=c(0, NA)),
+                         kw))
+    X <- m$x
+    expect_true(m$status$final == "optimal" && isTRUE(m$status$polish),
+                info=names(kw))
+    expect_lt(.rel_err(c(rowSums(X), colSums(X)), b), 1e-6)
+  }
+  # totals (S, 1, 1, 1), x >= 0: every small total was fitted as 0
+  for (S in c(1e9, 1e10)) {
+    d <- c(S, 1, 1, 1)
+    m <- clsp(problem="ap", m=4, p=4, b=c(d, d), bounds=c(0, NA))
+    X <- m$x
+    expect_true(m$status$final == "optimal" && isTRUE(m$status$polish),
+                info=S)
+    expect_lt(.rel_err(c(rowSums(X), colSums(X)), c(d, d)), 1e-4)
+  }
+  # S = 5e13: a small total of 1 is fitted, each row held to its own
+  # terms (a floor of 100·eps·f, f ~ ||b||: 0); its rows differ in scale
+  # by 5e13 > 1e12, and a warning says so
+  d   <- c(5e13, 1, 1, 1)
+  out <- .warns(clsp(problem="ap", m=4, p=4, b=c(d, d), bounds=c(0, NA)))
+  m   <- out$value
+  expect_true(any(grepl("differ in scale", out$msg)))
+  X   <- m$x
+  fit <- c(rowSums(X)[-1], colSums(X)[-1])
+  expect_true(isTRUE(m$status$polish) && all(abs(fit - 1) < 0.1))
+  # known x_11 = 1e8 and x_22 = 1 with totals (62499999.875, 1): the
+  # unique minimizer has x_22 = 1 (3.0.1: 0, 'optimal', polish TRUE)
+  b <- c(62499999.875, 1, 62499999.875, 1, 1e8, 1)
+  m <- clsp(problem="ap", m=2, p=2, M=diag(4)[c(1, 4), ], b=b,
+            bounds=c(0, NA))
+  expect_lt(abs(m$x[2, 2] - 1), 1e-6)
+  # a spanning tree, the other cells fixed by bounds (0, 0), with a
+  # unique solution: only the unknowns that the polish fixed are
+  # released, not those fixed by their bounds (3.0.1 and before: the
+  # cells 13.13 and 8.79 at 0, 'optimal', polish TRUE)
+  X <- rbind(c(1900021.43, 0, 0, 0), c(13.13, 0, 6255483502.37, 3698.63),
+             c(0, 0, 0, 197.25), c(0, 8.79, 4135641885.97, 0))
+  m <- clsp(problem="ap", m=4, p=4, b=c(rowSums(X), colSums(X)),
+            bounds=lapply(as.numeric(t(X)), function(v)
+                            if (v == 0) c(0, 0) else c(0, NA)))
+  expect_true(isTRUE(m$status$polish) && .rel_err(m$x, X) < 1e-5)
+  # a zero row total, whose w* from Step 1 is rounding noise (covered by
+  # the floor of its row, the rounding of its unknowns): the polished
+  # zeros are kept
+  m <- clsp(problem="ap", m=2, p=2, b=c(45, 0, 0, 45), bounds=c(0, NA))
+  expect_true(isTRUE(m$status$polish) && all(m$x[2, ] == 0))
+  # the check of each row in .polish itself: fixing the small unknown
+  # leaves row 2 unmet by 100 %, which the normwise check accepts; the
+  # unknown is then released
+  A  <- diag(2)
+  w  <- c(1e8, 1)
+  u  <- matrix(w, ncol=1L)
+  lb <- c(0, 0)
+  ub <- c(Inf, Inf)
+  for (cs in list(list(kw=list(), x2=0),
+                  list(kw=list(tol_row=1.49e-8, floor_row=1e-7), x2=1))) {
+    out <- do.call(rclsp:::.polish, c(list(A, diag(2), w, u, u, lb, ub,
+                                           1.49, 1.2e4, 1.49, 1e3), cs$kw))
+    expect_true(out$polished && out$u[2, 1] == cs$x2)
+  }
+  # row 2 has only an unknown fixed by lb = ub, which is never released,
+  # so that no candidate meets it: the first candidate is closer to the
+  # rows than u and is returned, not as polished (u has a larger error in
+  # row 1)
+  lb  <- c(-Inf, 0.9)
+  ub  <- c(Inf, 0.9)
+  u   <- matrix(c(1.5, 0.9), ncol=1L)
+  out <- rclsp:::.polish(A, diag(2), c(1, 1), c(0, 0), u, lb, ub, 1.49,
+                         1.2e4, 1, 0, 1.49e-8, 1e-7)
+  expect_true(!out$polished && .all_close(out$u, c(1, 0.9)))
+})
+
+test_that("a point reached by a release of the polish is certified", {
+  # the small row x_5 = 3 is unmet by the first polished point; after x_5
+  # is released, x_2 in [-20, 70] (optimum 27, only in rows with large
+  # terms) crosses its bound and is fixed at -20 with a wrong-sign
+  # multiplier (-141) that the tolerance of the large terms (149) would
+  # accept: a point reached by a release is checked at the rounding level
+  S      <- 1e10
+  C      <- rbind(c(1, 1, 0, 1, 0), c(0, 1, 1, 0, 0), c(0, 0, 0, 0, 1))
+  b      <- as.numeric(C %*% c(S, 27, 27 - S, 0, 3))
+  bounds <- list(c(NA, NA), c(-20, 70), c(NA, NA), c(NA, 0), c(0, NA))
+  for (kw in list(list(), list(solver="CLARABEL"))) {
+    z <- as.numeric(do.call(clsp, c(list(C=C, b=b, bounds=bounds), kw))$z)
+    expect_true(abs(z[2] - 27) < 1e-4 && abs(z[5] - 3) < 1e-4,
+                info=names(kw))
+  }
+})
+
+test_that("the rows of a point reached by a release are certified", {
+  # the slack z_6 = 12.39 of row 1 (terms of 1.1e10): a point reached by
+  # a release that fixes it at 0 misses row 1 by 12.39, within tolerance
+  # of its terms but not at the rounding level, and is not kept (a check
+  # of those rows at tolerance: z_6 = 0, polish TRUE)
+  C      <- rbind(c(0, 0, 0, -3, 3), c(-1, -3, 0, 0, -4), c(0, 0, 0, 0, 4),
+                  c(0, 4, 1, 0, 0))
+  b      <- c(-5.5995032398274508e+09, -1.8540681154570638e+02,
+              -3.7451429365102172e+01, 2.6045755513467827e+09)
+  bounds <- list(c(10.161720725113561, NA), c(19.071975030033748, NA),
+                 c(NA, NA), c(1866501084.0716588, 1866501084.0716588),
+                 c(0, NA))
+  for (kw in list(list(), list(solver="CLARABEL"))) {
+    m <- do.call(clsp, c(list(C=C, S=diag(c(1, 1, -1, -1)), b=b,
+                              bounds=bounds, slack_sign=TRUE,
+                              Z=diag(c(1, 1, 1, 1, 0, 1, 1, 1, 1))), kw))
+    z <- as.numeric(m$z)
+    expect_true(isTRUE(m$status$polish), info=names(kw))
+    expect_lt(abs(z[6] - 12.387525796890259), 1e-4)
+  }
+})
+
+test_that("the polish detects the active set at a middle threshold", {
+  # SCS (alpha = 1, x >= 0) left the cell of 0 of this 2 x 2 table at
+  # 0.025, twice tolerance·s_u = 0.013, and the cell of 51 is within tol_v
+  # = 108 of 0: the active set within tol_v fixes both and raises the
+  # objective, the one within 0.013 fixes neither and crosses the bound;
+  # the one within their geometric mean (1.2) is the exact table (before,
+  # the solver point was returned with polish FALSE); the anchor differs
+  # from X along (1, -1, -1, 1), which x_3 >= 0 stops at X
+  X   <- c(51, 888345, 0, 233)
+  A   <- rbind(c(1, 1, 0, 0), c(0, 0, 1, 1), c(1, 0, 1, 0), c(0, 1, 0, 1))
+  U   <- svd(A)$u[, 1:3]                               # range of A
+  w   <- as.numeric(A %*% X)
+  u0  <- X + 222015.25 * c(1, -1, -1, 1)               # anchor (pinv)
+  u   <- c(50.9749484, 888345.025, 0.0250333223, 232.974952)
+  tol <- sqrt(.Machine$double.eps)                     # default
+  f_b <- sqrt(sum(w^2))
+  p   <- rclsp:::.polish(A, U, w, u0, u, rep(0, 4), rep(Inf, 4),
+                         tol * max(X), sqrt(tol) * max(X), tol * f_b,
+                         sqrt(tol) * sum((X - u0)^2), tol,
+                         30 * .Machine$double.eps * f_b)
+  expect_true(p$polished)
+  expect_lte(max(abs(p$u - X)), 1e-14 * max(X))        # rounding
+})
+
+test_that("Step 2 checks every row of its result", {
+  # x + y = 0, y + z = 1 next to t = 1e8, x >= 0 (zhat = (0, 0, 1, 1e8)):
+  # the clipped anchor (0, 1/3, 2/3, 1e8) misses row 1 by 100 %, but by
+  # only 1/3 <= tol_ae = 1.5 normwise, and was returned as 'optimal' by
+  # the shortcut that calls no solver; it is now refused
+  C <- rbind(c(1, 1, 0, 0), c(0, 1, 1, 0), c(0, 0, 0, 1))
+  b <- c(0, 1, 1e8)
+  m <- clsp(C=C, b=b, bounds=c(0, NA))
+  expect_true(m$status$solver != ANCHOR)
+  expect_true(m$status$final == "optimal" && isTRUE(m$status$polish))
+  expect_true(.all_close(m$x, c(0, 0, 1, 1e8), rtol=1e-5, atol=1e-6))
+  # the solvers: the program is solved in the correction from zhat, every
+  # row scaled to its own terms (in v = u/s_u with one row scale,
+  # CLARABEL missed row 1 by 0.23 at alpha = 0 and 0.245 at alpha = 0.35,
+  # and by about 0.2 at alpha = 0, 0.35 and 1 with tolerance = 1e-12,
+  # 'optimal')
+  for (tol in list(NULL, 1e-12))
+    for (alpha in c(0, 0.35, 1)) {
+      out <- .warns(do.call(clsp, c(list(C=C, b=b, bounds=c(0, NA),
+                                         alpha=alpha),
+                                    if (!is.null(tol)) list(tolerance=tol))))
+      m   <- out$value
+      tag <- paste(c(tol, alpha, out$msg), collapse=" ")
+      expect_true(.all_close(m$x, c(0, 0, 1, 1e8), rtol=1e-5, atol=1e-6),
+                  info=tag)
+      expect_true(m$status$final == "optimal" && length(out$msg) == 0L,
+                  info=tag)
+    }
+  # the check of every row of a solver point (sqrt(tolerance) of its terms
+  # plus its floor, the rounding of its unknowns): a point that misses row
+  # 1 by 1/3 passes every normwise check (tol_v = 1.2e4 at the default
+  # tolerance, 1e2 at 1e-12), and with a floor of tolerance·f (1.5 at the
+  # default tolerance) also the row check; it is refused (for alpha = 1
+  # after the polish; both polishes, which repair it, are left out here)
+  # and the solvers are retried, then zhat (which meets every row) is
+  # returned with a warning (3.0.1: 'optimal'); the model is solved whole
+  # (.SPLIT = Inf; split, the block of 1e8 calls no solver, and the one
+  # of 1 has 3 variables)
+  solve <- rclsp:::.step2.solve
+  for (cs in list(list(0.5, "CLARABEL: verification failed: a row"),
+                  list(1,   "OSQP: verification failed: a row")))
+    for (tol in list(NULL, 1e-12)) {
+      kw  <- c(list(C=C, b=b, bounds=c(0, NA), alpha=cs[[1L]]),
+               if (!is.null(tol)) list(tolerance=tol))
+      y   <- with_mocked_bindings(.in_y(kw, c(0, 1 / 3, 2 / 3, 1e8)),
+                                  .SPLIT=Inf)
+      out <- with_mocked_bindings(
+        .warns(do.call(clsp, kw)),
+        .SPLIT=Inf,
+        .polish=function(...) list(u=list(...)[[5L]], polished=FALSE),
+        .polish.en=function(...) list(u=NULL, reason=NULL),
+        .step2.solve=function(...) {                   # misses row 1
+          out       <- solve(...)
+          out$value <- matrix(y, ncol=1L)
+          out
+        })
+      m   <- out$value
+      tag <- paste(c(cs[[1L]], tol, m$status$final, m$status$retry),
+                   collapse=" ")
+      expect_true(startsWith(m$status$final,
+                             "fallback: verification failed: a row"),
+                  info=tag)
+      expect_true(startsWith(m$status$retry, cs[[2L]]), info=tag)
+      expect_identical(lengths(regmatches(m$status$retry,
+                                          gregexpr("CLARABEL: verification",
+                                                   m$status$retry))), 1L)
+      expect_true(any(grepl("falling back", out$msg)), info=tag)
+      expect_true(.all_close(m$x, c(0, 0, 1, 1e8), rtol=1e-5, atol=1e-6),
+                  info=tag)
+    }
+})
+
+test_that("Step 2 meets a small correction", {
+  # x + y = a, y + z = 1, t = T, x >= 0, a = 0.5 - 1.5e-6: the anchor
+  # misses row 1 by 1e-6 and is refused; the correction from zhat = (0, a,
+  # 1 - a, T) (the minimizer for every alpha) is ~1e-6, and with the rows
+  # divided by their terms (~1), OSQP saw coefficients of 1e-6 and
+  # reported 'infeasible'; a row is now divided by at most s_d times its
+  # largest coefficient
+  C <- rbind(c(1, 1, 0, 0), c(0, 1, 1, 0), c(0, 0, 0, 1))
+  a <- 0.5 - 1.5e-6
+  for (T in c(1, 1e4, 1e8))
+    for (alpha in c(0, 0.5, 1)) {
+      out <- .warns(clsp(C=C, b=c(a, 1, T), bounds=c(0, NA), alpha=alpha))
+      m   <- out$value
+      tag <- paste(T, alpha)
+      expect_true(m$status$final == "optimal" && length(out$msg) == 0L,
+                  info=tag)
+      expect_true(alpha < 1 || (m$status$solver == "OSQP" &&
+                                is.null(m$status$retry)), info=tag)
+      expect_true(.all_close(m$x, c(0, a, 1 - a, T), rtol=1e-12,
+                             atol=1e-12), info=tag)
+    }
+})
+
+test_that("Step 2 retries CLARABEL with a smaller regularization", {
+  # a table whose row and column of 10 lie next to 1e9: the first CLARABEL
+  # try meets them (with v = u/s_u and one row scale, x = (698, 999985767,
+  # 8487, 698) was 'optimal_inaccurate')
+  X   <- rbind(c(3, 1e9), c(7, 3))
+  out <- .warns(clsp(problem="ap", m=2, p=2, b=c(rowSums(X), colSums(X)),
+                     bounds=c(0, NA), alpha=0.5))
+  m   <- out$value
+  expect_true(m$status$final == "optimal" && length(out$msg) == 0L)
+  expect_null(m$status$retry)
+  expect_true(.all_close(m$x, rbind(c(10, 1e9 - 7), c(0, 10)), rtol=1e-5,
+                         atol=1e-3))
+  # the order of the solvers (a failure is injected), for alpha < 1 and 1:
+  # CLARABEL is retried with static_regularization_constant = 1e-12
+  # (default 1e-8), also if `solver` names it, unless CLARABEL is given
+  # that option (at alpha = 1 without `solver`, it goes to OSQP); the
+  # retry keeps the other CLARABEL options (here max_iter); a given SCS is
+  # retried once (with its bounds scaled, see the test below)
+  C     <- rbind(c(1, 1, 0, 0), c(0, 1, 1, 0), c(0, 0, 0, 1))
+  b     <- c(0, 1, 1e8)
+  solve <- rclsp:::.step2.solve
+  for (cs in list(
+         list(0.35, 1, list(), c("CLARABEL", "CLARABEL 1e-12")),
+         list(1, 2, list(), c("OSQP 100000", "CLARABEL", "CLARABEL 1e-12")),
+         list(0.35, 1, list(solver="CLARABEL", max_iter=400),
+              c("CLARABEL 400", "CLARABEL 1e-12 400")),
+         list(0.35, 1, list(solver="SCS"), c("SCS", "SCS")),
+         list(0.35, 9, list(static_regularization_constant=1e-10),
+              "CLARABEL 1e-10"),
+         list(1, 2, list(static_regularization_constant=1e-10),
+              c("OSQP 1e-10 100000", "CLARABEL", "CLARABEL 1e-12")))) {
+    calls <- character(0)
+    n_bad <- cs[[2L]]
+    out   <- with_mocked_bindings(
+      .warns(do.call(clsp, c(list(C=C, b=b, bounds=c(0, NA), alpha=cs[[1L]]),
+                             cs[[3L]]))),
+      .step2.solve=function(..., solver, args=list()) {  # the first n_bad
+        calls <<- c(calls, paste(c(solver, vapply(
+                    intersect(c("static_regularization_constant",
+                                "max_iter"), names(args)),
+                    function(k) as.character(args[[k]]), "")),
+                    collapse=" "))
+        if (length(calls) <= n_bad) stop("injected")
+        solve(..., solver=solver, args=args)
+      })
+    m     <- out$value
+    tag   <- paste(c(cs[[1L]], unlist(cs[[3L]]), calls), collapse=" ")
+    expect_identical(calls, cs[[4L]], info=tag)
+    expect_identical(m$status$final == "optimal", n_bad < 9, info=tag)
+    if (n_bad < 9)
+      expect_identical(m$status$retry,
+                       paste(paste0(sub(" .*", "", head(cs[[4L]], -1L)),
+                                    ": SolverError: injected"),
+                             collapse="; "), info=tag)
+  }
+})
+
+test_that("Step 2 scales its bounds and objective", {
+  # a 2 x 2 table with a row and a column of 0 (x >= 0): with the bounds
+  # in units of s_d, not of each cell's own size, CLARABEL ended a zero
+  # cell 6e-13·s_d below 0 and its row partner as far above, and the
+  # clipped point missed that row by 17 times its floor (30·eps·f); zhat
+  # was returned with a warning
+  for (alpha in c(0, 0.5)) {
+    out <- .warns(clsp(problem="ap", m=2, p=2, b=c(0, 5.5, 0, 5.5),
+                       bounds=c(0, NA), alpha=alpha))
+    m   <- out$value
+    expect_true(m$status$final == "optimal" && length(out$msg) == 0L,
+                info=alpha)
+    expect_true(.all_close(m$x, rbind(c(0, 0), c(0, 5.5)), rtol=1e-12,
+                           atol=1e-12), info=alpha)
+  }
+  # a 3 x 4 table with one cell 1e8 times the others, in units of 1 and
+  # 1e9 (alpha = 0.5): the objective (1 - alpha)·||d||_1 + alpha·s_d·
+  # ||d||^2 is divided by the sum of its weights; in units of 1e9 (s_d =
+  # 5e16), CLARABEL missed the rows by 1e3 times their tolerance (zhat
+  # with a warning); before, in units of 1, totals were off by up to 46
+  # times their size, 'optimal_inaccurate'
+  X <- rbind(c(0.4010147407541093, 0, 0.41347028623409166,
+               1.2084651202294487),
+             c(0.6480351211435011, 0, 0.4245704472779477,
+               0.011482869598983063),
+             c(1.9515246582506236, 0.6280881052146166, 0.3929545738085161,
+               1e8))
+  for (unit in c(1, 1e9)) {
+    b   <- c(rowSums(X), colSums(X)) * unit
+    out <- .warns(clsp(problem="ap", m=3, p=4, b=b, bounds=c(0, NA),
+                       alpha=0.5))
+    m   <- out$value
+    x   <- m$x
+    expect_true(m$status$final == "optimal" && length(out$msg) == 0L,
+                info=unit)
+    expect_true(min(x) >= 0 && .all_close(c(rowSums(x), colSums(x)), b,
+                                          rtol=1e-6, atol=0), info=unit)
+    expect_lte(max(abs(m$z - m$zhat)), 1e-6 * unit)
+  }
+})
+
+test_that("Step 2 sets the variables that a row holds to their bounds", {
+  # a trade table with its diagonal fixed at 0 (lo = hi = 0) and a zero
+  # row: every cell of that row must be 0, but CLARABEL leaves them at its
+  # own resolution, +/-1e-12·s_d (here -8e-10 on the diagonal cell), and
+  # the clipped point missed the zero row by 16 times its floor; such
+  # variables (a row whose fitted value is its smallest over the bounds)
+  # are now set to their bounds (before, zhat with a warning)
+  X      <- rbind(c(0, 0, 0, 0, 0), c(5460, 0, 0, 0, 0), c(7, 4, 0, 796, 3),
+                  c(86, 742, 0, 0, 4), c(0, 0, 2, 3, 0))
+  bounds <- unlist(lapply(1:5, function(i) lapply(1:5, function(j)
+                     if (i == j) c(0, 0) else c(0, NA))), recursive=FALSE)
+  for (alpha in c(0.3, 0.5, 0.9)) {
+    out <- .warns(clsp(problem="ap", m=5, p=5, b=c(rowSums(X), colSums(X)),
+                       bounds=bounds, alpha=alpha))
+    m   <- out$value
+    expect_true(m$status$final == "optimal" && length(out$msg) == 0L,
+                info=alpha)
+    expect_true(all(m$x[1, ] == 0) && all(diag(m$x) == 0), info=alpha)
+    expect_lt(m$status$eq_error, 1e-6)
+  }
+  # with M rows, A_k = U_k·S_k·V_k' carries rounding noise off the cells
+  # of a row: -1e-15 on a cell >= 0 makes the smallest value of its zero
+  # row -Inf, and 1e-15 on a cell held by no row must not fix it, so
+  # coefficients below sqrt(eps) of a row's largest count as 0 (this 4 x 4
+  # table with negative totals, a refit of ttest(simulate=TRUE), fell back
+  # at alpha = 0; in the 3 x 3 table, fixing 3 cells did)
+  b   <- c(-0.41055318279754366, 0.04390609017505714, 1.1141909591155932,
+           0.20996179223238148, 0.7588971098965069, 1.6408925947945887,
+           -0.17049344487430462, 1.4647843304979893, -0.7697527377693207,
+           -1.2222069888717841, -0.28039156766294643, -0.3624018850543156,
+           0.9945020960115352, 0.11473708183843634)
+  out <- .warns(clsp(problem="ap", m=4, p=4, b=b,
+                     M=diag(16)[c(1, 6, 11, 3, 5, 9), ], bounds=c(0, NA),
+                     alpha=0))
+  expect_true(out$value$status$final == "optimal" && length(out$msg) == 0L)
+  cs  <- cases_510$held                                # numpy's rng 1179
+  for (alpha in c(0, 0.5, 1)) {
+    out <- .warns(clsp(problem="ap", m=3, p=3, b=cs$b,
+                       M=diag(9)[cs$cells, , drop=FALSE], bounds=c(0, NA),
+                       alpha=alpha))
+    expect_true(out$value$status$final == "optimal" &&
+                length(out$msg) == 0L, info=alpha)
+  }
+  # SCS is tried first with its bounds unscaled, as OSQP: with each bound
+  # scaled to its variable's size (coefficients up to 1/tolerance), it
+  # stopped at an objective 62 % above the minimum, x_4 = 2e-4 instead of
+  # 1.875, reported as 'optimal' (the default solver finds the minimum)
+  kw  <- list(problem="cmls", r=2, bounds=c(0, 118.15312543420214),
+              alpha=1e-6,
+              C=matrix(c(0, 1218.2419520820908, 18478.57151854489,
+                         3900.38608842684, -6036.736984474197), 1L),
+              M=rbind(c(0.2628671172577439, 0, 0, 0, 0), rep(0, 5)),
+              b=c(189662.86664787677, 0.5083386965072214, 0))
+  ref <- do.call(clsp, kw)
+  out <- .warns(do.call(clsp, c(kw, list(solver="SCS"))))
+  m   <- out$value
+  expect_true(m$status$final == "optimal" && length(out$msg) == 0L)
+  expect_true(.all_close(m$x, ref$x, rtol=1e-3, atol=1e-3))
+  # and is retried with them scaled: on this table, unscaled, it missed a
+  # row by 3e3 times its tolerance (on 300 such tables with cells of 1e6
+  # to 1e11 next to cells of 0 to 10, 69 fell back to zhat); for alpha <
+  # 1, its point is now polished on the first try
+  X   <- rbind(c(0, 1), c(0, 0), c(9, 8459006115))
+  kw  <- list(problem="ap", m=3, p=2, b=c(rowSums(X), colSums(X)),
+              bounds=c(0, NA), alpha=0.5)
+  ref <- do.call(clsp, kw)
+  out <- .warns(do.call(clsp, c(kw, list(solver="SCS"))))
+  m   <- out$value
+  expect_true(m$status$final == "optimal" && length(out$msg) == 0L)
+  expect_true(is.null(m$status$retry) && isTRUE(m$status$polish))
+  expect_true(.all_close(m$x, ref$x, rtol=1e-6, atol=1e-4))
+  # without the polish, the retry with scaled bounds meets the rows
+  out <- with_mocked_bindings(.warns(do.call(clsp, c(kw,
+                                                     list(solver="SCS")))),
+                              .polish.en=function(...) list(u=NULL,
+                                                            reason="off"))
+  m   <- out$value
+  expect_true(m$status$final == "optimal" && length(out$msg) == 0L)
+  expect_true(startsWith(m$status$retry, "SCS: verification failed: a row"))
+  expect_false(m$status$polish)
+  expect_true(.all_close(m$x, ref$x, rtol=1e-6, atol=1e-4))
+})
+
+.cv_data <- function() {
+  # README Example 5 data (replication 3 of numpy's rng 7)
+  list(problem="ap", m=4, p=4, M=diag(16)[cases_510$cv_data$cells, ],
+       b=cases_510$cv_data$b, bounds=c(0, NA))
+}
+
+test_that("cv_alpha(refit = TRUE) keeps the settings of the fit", {
+  # cv_alpha(refit=TRUE) refits with the cond_tolerance of the fit (3.0.1:
+  # reset to NULL, kappa(A) 4.417 -> 8.342, as in pyclsp) and with its
+  # CVXR solver; seed = 2, not pyclsp's 3: R draws other folds than numpy,
+  # and with seed = 3 every alpha gives the same predictions (seed 2
+  # selects alpha = 0, as pyclsp's seed 3)
+  kw  <- .cv_data()
+  m   <- suppressWarnings(do.call(clsp, c(kw, list(cond_tolerance=0.2))))
+  res <- suppressWarnings(cv_alpha(m, folds=4, seed=2, refit=TRUE))
+  ref <- suppressWarnings(do.call(clsp, c(kw, list(cond_tolerance=0.2,
+                                                   alpha=res$best))))
+  m   <- res$model
+  expect_true(res$informative && m$cond_tolerance == 0.2)
+  expect_true(isTRUE(all.equal(m$kappaA, ref$kappaA)) &&
+              .close(m$x, ref$x, 1e-9))
+  expect_lt(abs(m$kappaA - 4.416995748985988), 1e-9)   # pyclsp 5.1.0
+  # (SCS for pyclsp's ECOS, which CVXR does not install)
+  m   <- suppressWarnings(do.call(clsp, c(kw, list(alpha=0, solver="SCS"))))
+  res <- suppressWarnings(cv_alpha(m, folds=4, seed=2, refit=TRUE))
+  m   <- res$model
+  suppressWarnings(corr(m))
+  expect_identical(m$solver_args, list(solver="SCS"))
+  expect_identical(unique(vapply(res$fits, function(f) f$solver, "")),
+                   "SCS")
+  expect_true(res$informative && m$status$solver == "SCS")
+})
+
+test_that("solver options are not reused across solvers", {
+  # OSQP options without a solver name (alpha = 1) are not passed to the
+  # alpha < 1 fits, whose default solver (CLARABEL) rejects them
+  m   <- suppressWarnings(do.call(clsp, c(.cv_data(),
+                                          list(eps_abs=1e-9,
+                                               max_iter=200000))))
+  res <- suppressWarnings(cv_alpha(m, folds=4, seed=2))     # (see above)
+  expect_identical(m$solver_args, list(eps_abs=1e-9, max_iter=200000))
+  expect_true(res$informative && all(res$valid))
+  expect_identical(sort(unique(vapply(res$fits, function(f)
+                     paste(f$alpha == 1, f$solver), ""))),
+                   c("FALSE CLARABEL", "TRUE OSQP"))
+  expect_identical(rclsp:::.solver.kw(m, 0.5), list())
+  expect_identical(rclsp:::.solver.kw(m, 1), m$solver_args)
+})
+
+test_that("the refits tolerate solver options", {
+  # options that no solver checked at the fit (anchor feasible) do not
+  # abort the refits of the diagnostics: the refits drop those that their
+  # solver rejects and keep `solver` (pyclsp's options that cannot be
+  # copied or pickled have no counterpart in R)
+  cs <- cases_510$opts3                                # numpy's rng 1
+  m  <- suppressWarnings(clsp(problem="ap", m=3, p=3,
+                              M=diag(9)[cs$cells, ], b=cs$b,
+                              bounds=c(0, NA), alpha=0.5, eps_abs=1e-9))
+  expect_identical(m$status$solver, ANCHOR)
+  t  <- suppressWarnings(ttest(m, sample_size=10, seed=1,
+                               simulate=TRUE))         # CLARABEL: no eps_abs
+  expect_identical(t$failures, 0L)
+  r  <- suppressWarnings(cv_alpha(m, folds=2, seed=1))
+  expect_true(all(r$valid))
+  # an option that CLARABEL rejects by name (an R "unused argument")
+  m  <- suppressWarnings(clsp(problem="ap", m=3, p=3, M=diag(9)[c(1, 5), ],
+                              b=c(1, 10, 10, 1, 10, 10, 0.5, 4.75),
+                              bounds=c(0, NA), solver="CLARABEL",
+                              handle=1))
+  expect_identical(m$solver_args, list(solver="CLARABEL", handle=1))
+  r  <- suppressWarnings(corr(m))
+  expect_identical(r$failures, 0L)
+  t  <- suppressWarnings(ttest(m, sample_size=3, seed=1, simulate=TRUE))
+  expect_identical(t$failures, 0L)
+  res <- suppressWarnings(cv_alpha(m, folds=2, seed=1))
+  sol <- unique(vapply(res$fits, function(f) f$solver, ""))
+  expect_true("CLARABEL" %in% sol && all(sol %in% c("CLARABEL", ANCHOR)))
+  # OSQP of CVXR ignores an unknown setting (here a misspelt max_iter),
+  # which pyclsp's OSQP rejects: the refits run with it
+  m  <- suppressWarnings(clsp(problem="ap", m=3, p=3, M=diag(9)[c(1, 5), ],
+                              b=c(1, 10, 10, 1, 10, 10, 0.5, 4.75),
+                              bounds=c(0, NA), solver="OSQP",
+                              max_iters=1e6))
+  t  <- suppressWarnings(ttest(m, sample_size=6, seed=1, simulate=TRUE))
+  expect_identical(t$failures, 0L)
+  # cv_alpha(refit=TRUE): its final refit keeps `solver` as well
+  cs  <- cases_510$opts4                               # numpy's rng 0
+  m   <- suppressWarnings(clsp(problem="ap", m=4, p=4,
+                               M=diag(16)[cs$cells, ], b=cs$b,
+                               bounds=c(0, NA), solver="OSQP",
+                               max_iters=1e6))
+  res <- suppressWarnings(cv_alpha(m, folds=2, seed=1,
+                                   alphas=c(0, 0.5, 1), refit=TRUE))
+  m   <- res$model
+  expect_true(res$informative && m$solver_args$solver == "OSQP")
+  expect_true(m$status$final == "optimal" && isTRUE(m$status$polish))
+  m   <- rclsp:::.solve(m, alpha=0.5)
+  expect_true(identical(m$solver_args, list()) &&
+              m$status$final == "optimal")
+})
+
+# Connected blocks, exact zero rows and the supported range of row scales
+test_that("the connected blocks are found", {
+  # the blocks of A·Z by its exact nonzeros: split if their scales (|b_i|
+  # + (|A|·|c|)_i, c = clip(0, lb, ub)) differ by more than 1e6; a zero
+  # row or column is in no block; a non-diagonal Z: not split (each
+  # block: the indices of its rows and of its columns)
+  f   <- rclsp:::.blocks
+  I   <- diag(2)
+  inf <- rep(Inf, 2)
+  ids <- function(blk) lapply(blk, function(v) lapply(v, as.integer))
+  expect_null(f(I, I, matrix(c(1, 1e5)), -inf, inf))
+  expect_identical(ids(f(I, I, matrix(c(1, 1e7)), -inf, inf)),
+                   list(list(1L, 1L), list(2L, 2L)))
+  expect_false(is.null(f(I, I, matrix(c(1, 1)), c(0, 1e7), inf)))
+  expect_null(f(I, matrix(0.5, 2L, 2L), matrix(c(1, 1e7)), -inf, inf))
+  A   <- rbind(c(1, 1, 0, 0), c(0, 0, 0, 0), c(0, 0, 1, 0))
+  expect_identical(ids(f(A, diag(4), matrix(c(3, 2, 1e9)), -rep(1, 4),
+                         rep(1, 4))),
+                   list(list(1L, 1:2), list(3L, 3L)))
+})
+
+test_that("a small block next to a large one is met", {
+  # x = 1, y = 1e15, 0 <= x <= 2: the release threshold of Step 1 in the
+  # scale of ||b|| (10·eps·(|| |A|·|z| ||_2 + ||b||_2) = 4.4 > 1) left x
+  # at 0, and (0, 1e15) was returned as 'optimal'; split, and solved
+  # whole (.SPLIT = Inf), every component of .bvls is released in its own
+  # terms
+  kw <- list(C=diag(2), b=c(1, 1e15), bounds=list(c(0, 2), c(NA, NA)))
+  for (split in c(rclsp:::.SPLIT, Inf))
+    for (alpha in c(0, 0.35, 1)) {
+      out <- with_mocked_bindings(.warns(do.call(clsp, c(kw,
+                                                         list(alpha=alpha)))),
+                                  .SPLIT=split)
+      m   <- out$value
+      tag <- paste(split, alpha, m$status$final, m$status$step1)
+      expect_true(length(out$msg) == 0L && m$status$final == "optimal",
+                  info=tag)
+      expect_identical(m$status$step1, "converged", info=tag)
+      expect_lt(abs(m$zhat[1, 1] - 1), 1e-12)
+      expect_true(.all_close(m$x, c(1, 1e15), rtol=1e-12, atol=1e-12),
+                  info=tag)
+    }
+})
+
+test_that("exact zero rows are left out of A_k", {
+  # the 7-unknown model at 8.2e15 with a zero row (b_i = 0) appended: the
+  # zero row made the rows of A_k dependent, which switched on a floor of
+  # 30·eps·||b|| ~ 55 in every row, and the rows of 23 were met as (4.6,
+  # 0, 0, 0) at alpha = 0.35 and 1 ('optimal'); exact zero rows are now
+  # left out of A_k, split or solved whole
+  C  <- rbind(c(1, 2, 1, 1, 0, 0, 0), c(0, 2, 2, 2, 0, 0, 0),
+              c(0, 0, 0, 0, 1, 2, 2), c(0, 0, 0, 0, 0, 0, 0))
+  kw <- list(C=C, b=c(23, 23, 8246328410e6, 0),
+             bounds=c(list(c(NA, NA), c(0, 4)), rep(list(c(0, NA)), 5L)))
+  for (split in c(rclsp:::.SPLIT, Inf))
+    for (alpha in c(0.35, 1)) {
+      out <- with_mocked_bindings(.warns(do.call(clsp, c(kw,
+                                                         list(alpha=alpha)))),
+                                  .SPLIT=split)
+      m   <- out$value
+      tag <- paste(split, alpha, m$status$final)
+      expect_true(length(out$msg) == 0L && m$status$final == "optimal",
+                  info=tag)
+      expect_true(.close(m$x[1:4], c(7.5, 4, 3.75, 3.75), 1e-12), info=tag)
+      expect_true(.close(C[1:2, ] %*% m$zhat, c(23, 23), 1e-12), info=tag)
+      expect_identical(as.numeric(m$sv_discarded), 0, info=tag)
+    }
+  # a zero row with b_i = 2 and a zero column (x_4): the zero row adds 2
+  # to rho and the residual, the zero column keeps its anchor 0, and the
+  # zero singular value is reported; the blocks (3, 1e9) are split
+  kw <- list(C=rbind(c(1, 1, 0, 0), c(0, 0, 0, 0), c(0, 0, 1, 0)),
+             b=c(3, 2, 1e9), bounds=c(0, NA))
+  for (split in c(rclsp:::.SPLIT, Inf)) {
+    out <- with_mocked_bindings(.warns(do.call(clsp, kw)), .SPLIT=split)
+    m   <- out$value
+    expect_true(length(out$msg) == 0L && m$status$final == "optimal",
+                info=split)
+    expect_lt(.rel_err(m$x, c(1.5, 1.5, 1e9, 0)), 1e-12)
+    expect_true(abs(m$rho - 2) < 1e-12 && abs(m$residual - 2) < 1e-12,
+                info=split)
+    expect_identical(m$rank, 2L, info=split)
+    expect_identical(as.numeric(m$sv_discarded), 0, info=split)
+    expect_identical(m$status$bound_error, 0, info=split)
+  }
+})
+
+test_that("a block whose rows differ in scale by over 1e12 warns", {
+  # x + 1e13·y = 1e13 + 1, x + y = 2: its row of 2 is met only to the
+  # rounding of the row of 2e13 (about 2e-3); a warning says so, not at
+  # 1e11, nor for a zero total of cells at 0 next to 1e15 (no small row)
+  for (cs in list(list(1e13, TRUE), list(1e11, FALSE))) {
+    C   <- rbind(c(1, cs[[1L]]), c(1, 1))
+    out <- .warns(clsp(C=C, b=as.numeric(C %*% c(1, 1))))
+    expect_identical(any(grepl("differ in scale", out$msg)), cs[[2L]],
+                     info=cs[[1L]])
+  }
+  out <- .warns(clsp(problem="ap", m=2, p=2, b=c(1e15, 0, 0, 1e15),
+                     bounds=c(0, NA)))
+  expect_false(any(grepl("differ in scale", out$msg)))
+  expect_lt(.rel_err(out$value$x, rbind(c(0, 1e15), c(0, 0))), 1e-9)
+})
+
+test_that("Step 1 converges at a zero total", {
+  # a 2 x 2 table with the totals (0, 5.5) by row and by column, x >= 0:
+  # the cells of the zero total lie in rows whose terms are 0, and the
+  # noise of the truncated A_k (rank 3 of 4) gave a gradient of 1.1e-15,
+  # above their tolerance of 0 (Step 1 'not converged', and the wrappers
+  # replaced every cell); the rounding level of each row now covers the
+  # rounding of its unknowns and the noise of A_k, as in Step 2
+  for (alpha in c(0, 0.35, 1)) {
+    out <- .warns(clsp(problem="ap", m=2, p=2, b=c(0, 5.5, 0, 5.5),
+                       bounds=c(0, NA), alpha=alpha))
+    m   <- out$value
+    expect_true(length(out$msg) == 0L && m$status$step1 == "converged",
+                info=alpha)
+    expect_identical(m$status$final, "optimal", info=alpha)
+    expect_true(.close(t(m$x), c(0, 0, 0, 5.5), 1e-12), info=alpha)
+  }
+})
+
+test_that("every block has the singular-value cutoff of the model", {
+  # A = diag(1, 1e-9), b = (1e6, 1): the cutoff sqrt(2·eps)·sigma_max =
+  # 2.1e-8 discards 1e-9 (x_2 = 0); with the cutoff of each block, the
+  # split kept it (x_2 = 1e9), and one ulp of b_1 switched between the
+  # split and the whole solve (.SPLIT = 1e6); every block now has the
+  # cutoff of the whole model
+  C <- diag(c(1, 1e-9))
+  for (b1 in c(1e6, 1e6 + 2^-33))                      # (the next double)
+    for (split in c(rclsp:::.SPLIT, 1, Inf)) {
+      m   <- with_mocked_bindings(clsp(C=C, b=c(b1, 1)), .SPLIT=split)
+      tag <- paste(b1 - 1e6, split, paste(m$x, collapse=" "))
+      expect_true(m$rank == 1L && abs(m$x[2, 1]) < 1, info=tag)
+      expect_lte(abs(m$x[1, 1] - b1), 1e-9 * b1)
+      expect_lt(abs(m$rho - 1), 1e-9)
+      expect_true(.close(m$sv_discarded, 1e-9, 1e-18), info=tag)
+    }
+})
+
+test_that("a zero row keeps the default cutoff", {
+  # A = diag(1, 2.3e-8), b = (1, 1): 2.3e-8 is above the default cutoff
+  # sqrt(2·eps) = 2.1e-8 and kept (x_2 = 1/2.3e-8); a zero row 0 = 0
+  # appended raised it to sqrt(3·eps) = 2.6e-8 (x_2 = 0); the default
+  # cutoff counts only the rows that are not exactly zero
+  A <- diag(c(1, 2.3e-8))
+  for (cs in list(list(A, c(1, 1)), list(rbind(A, 0), c(1, 1, 0)))) {
+    m <- clsp(C=cs[[1L]], b=cs[[2L]])
+    expect_identical(m$rank, 2L, info=nrow(cs[[1L]]))
+    expect_lt(.rel_err(m$x, c(1, 1 / 2.3e-8)), 1e-9)
+  }
+})
+
+test_that("the norms are range-safe", {
+  # rho, residual, eq_error, the NRMSE, R^2 and the sensitivity band
+  # without overflow or underflow (squared entries): C = [[1], [0]], b =
+  # (s, s) gave x = s, but rho = residual = 0 at s = 1e-170 and Inf at s =
+  # 1e155 (exact: |s|) and an unbounded band (external review); with a
+  # split model (blocks of s and 1e-7·s and a zero row) and a 2 x 2 table
+  # with two noisy known cells, every value is that at s = 1 times s (R^2
+  # and the NRMSE unchanged)
+  fits <- function(s) suppressWarnings(list(
+    clsp(C=matrix(c(1, 0), 2L), b=c(s, s)),
+    clsp(C=rbind(diag(2), 0), b=c(s, 1e-7 * s, s)),
+    clsp(problem="ap", m=2, p=2, M=diag(4)[c(1, 4), ],
+         b=s * c(3, 7, 4, 6, 1.5, 4))))
+  ref  <- fits(1)
+  expect_true(abs(ref[[1L]]$rho - 1) < 1e-12 && ref[[3L]]$r2_partial < 1)
+  for (s in c(1e-170, 1e155)) {
+    ms <- fits(s)
+    for (k in seq_along(ms)) {
+      m   <- ms[[k]]
+      r   <- ref[[k]]
+      tag <- paste(s, k)
+      expect_lt(.rel_err(m$x / s, r$x), 1e-12)
+      for (a in c("rho", "residual"))
+        expect_lt(abs(m[[a]] / s / r[[a]] - 1), 1e-12)
+      expect_lte(m$status$eq_error, 1e-12 * s)
+      expect_true(.close(m$z_lower / s, r$z_lower, 1e-12), info=tag)
+      expect_true(.close(m$z_upper / s, r$z_upper, 1e-12), info=tag)
+      expect_true(m$nrmse == r$nrmse || abs(m$nrmse / r$nrmse - 1) < 1e-12,
+                  info=tag)
+    }
+    m <- ms[[3L]]
+    r <- ref[[3L]]
+    expect_lt(abs(m$r2_partial - r$r2_partial), 1e-12)
+    expect_lt(abs(m$nrmse_partial / r$nrmse_partial - 1), 1e-12)
+  }
+})
+
+test_that("an exactly constant b has sd = 0", {
+  # sd(b) = 0 for exactly equal entries: b = (0.1, 0.1, 0.1), whose
+  # numpy std is 1.4e-17 (the mean rounds), gave NRMSE 5.9e15, r2_partial
+  # -3.5e31 and finite t-test p-values without a warning in pyclsp
+  # (external review); three entries of 1.0 were already right
+  for (v in c(0.1, 1)) {
+    m   <- clsp(problem="", M=matrix(c(1, 0, 0), 3L), b=rep(v, 3))
+    expect_true(m$nrmse == Inf && m$nrmse_partial == Inf, info=v)
+    expect_true(is.nan(m$r2_partial), info=v)
+    out <- .warns(ttest(m, sample_size=10, seed=1))
+    expect_true(all(is.nan(unlist(out$value[c("p_one_left", "p_one_right",
+                                              "p_two_sided")]))), info=v)
+    expect_true(any(grepl("not finite", out$msg)), info=v)
+  }
+})
+
+test_that("scale = TRUE has range-safe column lengths", {
+  # C = [[s, 2s]], b = s has the scaled minimum-norm solution u = (s/2,
+  # s/2), x = (0.5, 0.25), at every s > 0; at s = 1e-170 it gave (0.2,
+  # 0.4) ('optimal'), at 1e155 (0, 0) with rank 0, or a clspError with x
+  # >= 0 (external review); unscaled, x = (0.2, 0.4), and the bounded first
+  # step converges (its column weights overflowed: 'bvls fallback')
+  for (s in c(1, 1e-170, 1e155))
+    for (bounds in list(NULL, c(0, NA))) {
+      kw  <- list(C=matrix(c(s, 2 * s), 1L), b=s, bounds=bounds)
+      out <- .warns(do.call(clsp, c(kw, list(scale=TRUE))))
+      m   <- out$value
+      tag <- paste(s, length(bounds), paste(out$msg, collapse=" "))
+      expect_true(.rel_err(m$x, c(0.5, 0.25)) < 1e-12 && m$rank == 1L,
+                  info=tag)
+      # (no overflow warnings in R, unlike numpy at 1e155)
+      expect_length(out$msg, 0L)
+      m   <- do.call(clsp, c(kw, list(scale=FALSE)))
+      expect_lt(.rel_err(m$x, c(0.2, 0.4)), 1e-12)
+      expect_identical(m$status$step1, "converged", info=tag)
+    }
+})
+
+test_that("r2_partial is range-safe", {
+  # R^2 of the M rows without overflow through the mean of b_M: M = [[1],
+  # [0], [0]], b = s·(0.75, 0.6, 0.5) gave r2_partial = -18.26 at s = 1
+  # and 1e307 but NaN at 1e308, whose sum 1.85e308 overflowed (external
+  # review); the rows of M and b in two orders (the same model, with the
+  # same R^2 and partial NRMSE)
+  M <- matrix(c(1, 0, 0), 3L)
+  b <- c(0.75, 0.6, 0.5)
+  for (o in list(1:3, c(3L, 1L, 2L)))
+    for (s in c(1, 1e307, 1e308)) {
+      m   <- suppressWarnings(clsp(problem="", M=M[o, , drop=FALSE],
+                                   b=s * b[o]))
+      tag <- paste(paste(o, collapse=""), s)
+      expect_lt(abs(m$r2_partial + 18.263157894736842), 1e-9)
+      expect_lt(abs(m$nrmse_partial / 4.388981418818818 - 1), 1e-9)
+    }
 })

@@ -12,9 +12,11 @@ export(clsp)
 export(corr)
 export(cv_alpha)
 export(ttest)
-importFrom(stats,pt)
-importFrom(stats,rexp)
-importFrom(stats,rnorm)
-importFrom(stats,runif)
-importFrom(stats,sd)
-importFrom(stats,setNames)
+importFrom(stats,
+  pt,
+  rexp,
+  rnorm,
+  runif,
+  sd,
+  setNames
+)

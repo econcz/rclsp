@@ -229,11 +229,19 @@ canonize.clsp <- function(object, problem="", C=NULL, S=NULL, M=NULL, Q=NULL,
 #' Each deletion is followed by a refit with the fitted settings (\code{final},
 #' \code{alpha}, \code{r}, \code{rcond}, \code{Z}, \code{tolerance},
 #' \code{iteration_limit}, \code{cond_tolerance}, \code{bounds},
-#' \code{slack_sign}, \code{scale}), i.e. \eqn{k} refits for \eqn{k} constraint
-#' rows. Warnings raised by the individual refits are suppressed; instead,
-#' refits whose Step 1 did not converge (neither \code{"converged"} nor
-#' \code{"bvls fallback"}) or whose Step 2 fell back to \code{zhat} are counted
-#' and reported by one summary warning with their count and reasons.
+#' \code{slack_sign}, \code{scale}) and the CVXR solver and its options of the
+#' fit (\code{solver_args}, see \code{\link{clsp}}), i.e. \eqn{k} refits for
+#' \eqn{k} constraint rows. Options that the solver of a refit rejects by
+#' their name (R's "unused argument", e.g. an OSQP setting given at a fit that
+#' called no solver and passed to CLARABEL) are dropped for the refits, and
+#' \code{solver} is kept; other errors (e.g. for a value out of range) still
+#' make the refits fail. Warnings raised by the individual refits are
+#' suppressed; instead, refits whose Step 1 did not converge (neither
+#' \code{"converged"} nor \code{"bvls fallback"}) or whose Step 2 fell back to
+#' \code{zhat} are counted and reported by one summary warning with their
+#' count and reasons. The row norms and the norms of \eqn{\hat{z}}, \eqn{z}
+#' and \eqn{x} are computed without overflow or underflow (each vector scaled
+#' by the power of 2 of its largest entry, exactly).
 #'
 #' @param object An object of class \code{"clsp"}.
 #'
@@ -348,7 +356,7 @@ corr.clsp <- function(object, reset=FALSE, threshold=0) {
   k       <- object$C_idx[1]
   p       <- object$C_idx[2]
   C_canon <- object$A[seq_len(k), , drop=FALSE]
-  norms   <- sqrt(rowSums(C_canon^2))
+  norms   <- .row.norms(C_canon)                       # range-safe
   cos2    <- function(i, j) (sum(C_canon[i, ] / norms[i] *
                                  C_canon[j, ] / norms[j]))^2
   # (RMSA) Total RMSA
@@ -362,6 +370,7 @@ corr.clsp <- function(object, reset=FALSE, threshold=0) {
   # (RMSA) Constraint-wise RMSA, changes in condition numbers and GoF
   if (length(object$rmsa_i) != k || isTRUE(reset)) {
     tmp                 <- object
+    kw                  <- .solver.kw(object, object$alpha)
     object$rmsa_i       <- rep(NA_real_, k)
     object$rmsa_dkappaC <- rep(NA_real_, k)
     object$rmsa_dkappaB <- rep(NA_real_, k)
@@ -375,19 +384,23 @@ corr.clsp <- function(object, reset=FALSE, threshold=0) {
       tmp$A_base             <- object$A_base[-i, , drop=FALSE]
       tmp$b                  <- object$b[-i, ,      drop=FALSE]
       tmp$C_idx              <- c(k - 1L, p)
-      tmp                    <- suppressWarnings(.refit(tmp, object))
+      fit                    <- suppressWarnings(.refit(tmp, kw,
+                                                        .settings(object)))
+      tmp                    <- fit$object
+      kw                     <- fit$kw
       failures               <- c(failures, .refit.failure(tmp$status))
       object$rmsa_i[i]       <- if (k < 2L) NaN                           else
                                 sqrt(sum(vapply(setdiff(seq_len(k), i),
                                                 function(j) cos2(i, j),
                                                 numeric(1L))) / (k - 1))
-      object$rmsa_dkappaC[i] <- tmp$kappaC      - object$kappaC
-      object$rmsa_dkappaB[i] <- tmp$kappaB      - object$kappaB
-      object$rmsa_dkappaA[i] <- tmp$kappaA      - object$kappaA
-      object$rmsa_dnrmse[i]  <- tmp$nrmse       - object$nrmse
-      object$rmsa_dzhat[i]   <- .norm(tmp$zhat) - .norm(object$zhat)
-      object$rmsa_dz[i]      <- .norm(tmp$z)    - .norm(object$z)
-      object$rmsa_dx[i]      <- .norm(tmp$x)    - .norm(object$x)
+      object$rmsa_dkappaC[i] <- tmp$kappaC       - object$kappaC
+      object$rmsa_dkappaB[i] <- tmp$kappaB       - object$kappaB
+      object$rmsa_dkappaA[i] <- tmp$kappaA       - object$kappaA
+      object$rmsa_dnrmse[i]  <- tmp$nrmse        - object$nrmse
+      # (range-safe norms; of x, the Frobenius norm)
+      object$rmsa_dzhat[i]   <- .norm2(tmp$zhat) - .norm2(object$zhat)
+      object$rmsa_dz[i]      <- .norm2(tmp$z)    - .norm2(object$z)
+      object$rmsa_dx[i]      <- .norm2(tmp$x)    - .norm2(object$x)
     }
     object$rmsa_failures <- length(failures)
     if (length(failures) > 0L)
@@ -430,7 +443,8 @@ corr.clsp <- function(object, reset=FALSE, threshold=0) {
 #' re-estimates the model with the fitted settings; it tests whether the
 #' observed NRMSE equals the mean NRMSE obtained when the right-hand side is
 #' pure noise. The test compares the observed value with the mean of the
-#' simulated values, not with their spread.
+#' simulated values, not with their spread; its p-values are descriptive (the
+#' denominator is the Monte Carlo standard error).
 #'
 #' @param object An object of class \code{"clsp"}.
 #'
@@ -465,7 +479,9 @@ corr.clsp <- function(object, reset=FALSE, threshold=0) {
 #'
 #' @param simulate Logical, default = \code{FALSE}.
 #'   If \code{TRUE}, performs a parametric Monte Carlo simulation by generating
-#'   synthetic right-hand side vectors \code{b} (\code{sample_size} refits).
+#'   synthetic right-hand side vectors \code{b} (\code{sample_size} refits,
+#'   with the fitted settings, \code{cond_tolerance} included, and the CVXR
+#'   solver and its options of the fit, as in \code{\link{corr}}).
 #'   Failed refits (Step 1 not converged, Step 2 fallback) are counted and
 #'   reported by one summary warning. If \code{FALSE} (default), executes a
 #'   nonparametric bootstrap procedure on residuals without re-estimation.
@@ -473,9 +489,13 @@ corr.clsp <- function(object, reset=FALSE, threshold=0) {
 #' @return
 #' A named list containing test results and null distribution statistics:
 #' \describe{
-#'   \item{p_one_left}{P(nrmse \eqn{\le} null mean)}
-#'   \item{p_one_right}{P(nrmse \eqn{\ge} null mean)}
-#'   \item{p_two_sided}{2-sided t-test p-value}
+#'   \item{p_one_left}{Left-tail t-test p-value \eqn{P(T \le t)},
+#'     \eqn{T \sim t(n - 1)}{T ~ t(n - 1)}, \eqn{n} = \code{sample_size},
+#'     small if nrmse \eqn{<} null mean.}
+#'   \item{p_one_right}{Right-tail t-test p-value \eqn{P(T \ge t)}, small
+#'     if nrmse \eqn{>} null mean (computed from the upper tail, not as
+#'     1 - \code{p_one_left}, which is 0 for a large t).}
+#'   \item{p_two_sided}{Two-sided t-test p-value \eqn{2 P(T \ge |t|)}.}
 #'   \item{nrmse}{Observed value}
 #'   \item{mean_null}{Mean of null distribution}
 #'   \item{std_null}{Standard deviation of null distribution}
@@ -562,6 +582,7 @@ ttest.clsp <- function(object, reset=FALSE, sample_size=50L,
   # (re)generate a parametric Monte Carlo sample
   } else {
     tmp <- object
+    kw  <- .solver.kw(object, object$alpha)
     for (i in seq_len(sample_size)) {
       tmp$b                 <- if (!isTRUE(partial))
                                  matrix(dist_fn(nrow(object$b)), ncol=1L) else
@@ -569,7 +590,10 @@ ttest.clsp <- function(object, reset=FALSE, sample_size=50L,
                                  rbind(object$b[seq_len(k), , drop=FALSE],
                                        matrix(dist_fn(length(rows)),
                                               ncol=1L))
-      tmp                   <- suppressWarnings(.refit(tmp, object))
+      fit                   <- suppressWarnings(.refit(tmp, kw,
+                                                       .settings(object)))
+      tmp                   <- fit$object
+      kw                    <- fit$kw
       object$nrmse_ttest[i] <- if (!isTRUE(partial)) tmp$nrmse            else
                                  tmp$nrmse_partial
       failures              <- c(failures, .refit.failure(tmp$status))
@@ -594,7 +618,8 @@ ttest.clsp <- function(object, reset=FALSE, sample_size=50L,
   } else if (std_null > 0) {
     t_stat   <- (nrmse - mean_null) / (std_null / sqrt(sample_size))
     p_left   <- stats::pt(t_stat, df=sample_size - 1)
-    p_right  <- 1 - p_left
+    # P(T >= t), not 1 - p_left (0 for a large t)
+    p_right  <- stats::pt(t_stat, df=sample_size - 1, lower.tail=FALSE)
     p_two    <- 2 * stats::pt(-abs(t_stat), df=sample_size - 1)
   } else {
     warning(paste0("The null NRMSE sample has zero variance; p-values are ",
@@ -617,13 +642,19 @@ ttest.clsp <- function(object, reset=FALSE, sample_size=50L,
 #' held out. For each fold and each candidate \eqn{\alpha}, the model is
 #' refitted without the held-out rows with the fitted settings (\code{final},
 #' \code{r}, \code{rcond}, \code{Z}, \code{tolerance}, \code{iteration_limit},
-#' \code{cond_tolerance}, \code{bounds}, \code{slack_sign}, \code{scale}),
+#' \code{cond_tolerance}, \code{bounds}, \code{slack_sign}, \code{scale}) and
+#' the CVXR solver and its options of the fit (\code{solver_args}; options
+#' given without \code{solver} only at an \eqn{\alpha} with the default solver
+#' of the fit, OSQP for \eqn{\alpha = 1} and CLARABEL for \eqn{\alpha < 1},
+#' since the settings of one solver are rejected by another; options that the
+#' solver rejects by their name are dropped, as in \code{\link{corr}}),
 #' \eqn{b_M} of the held-out rows is predicted by \eqn{M x} and the root mean
 #' squared prediction error (RMSE) is recorded. Every fold fit is checked: it is
 #' valid only if its Step 1 is \code{"converged"} or \code{"bvls fallback"} and
 #' its Step 2 is not a fallback to \code{zhat}. A failed fold fit is retried
-#' once with CLARABEL; an \eqn{\alpha} with a failed fold is invalid (\code{NaN}
-#' scores, excluded from the selection, a warning).
+#' once with CLARABEL (the reason of the failure in \code{fits}); an
+#' \eqn{\alpha} with a failed fold is invalid (\code{NaN} scores, excluded from
+#' the selection, a warning).
 #'
 #' The result is not informative (\code{best = 1}, a warning, no refit) if
 #' there are no M rows, fewer M rows than folds, \code{final} is
@@ -632,8 +663,10 @@ ttest.clsp <- function(object, reset=FALSE, sample_size=50L,
 #' \eqn{\alpha} give the same mean RMSE (relative difference
 #' \eqn{\le} \code{tolerance}) or fewer than two \eqn{\alpha} are valid
 #' (\code{best = NaN} if no \eqn{\alpha} or \eqn{\alpha = 1} is invalid).
-#' Ties, up to the same relative difference, are resolved in favor of the
-#' largest valid candidate (\eqn{\alpha = 1} if it is valid).
+#' The largest valid candidate (\eqn{\alpha = 1} if it is valid) is selected
+#' if its mean RMSE lies within that relative difference of the smallest one;
+#' otherwise the \eqn{\alpha} with the smallest mean RMSE is, so that between
+#' other candidates equal up to rounding the choice can depend on rounding.
 #'
 #' The scores assume that holding out random M rows is appropriate:
 #' time-dependent data need a suitable split design (not provided), and
@@ -658,7 +691,10 @@ ttest.clsp <- function(object, reset=FALSE, sample_size=50L,
 #'
 #' @param refit Logical, default = \code{FALSE}. If \code{TRUE} and the
 #'   result is informative, the model is refitted with the best
-#'   \eqn{\alpha} (returned as \code{model}).
+#'   \eqn{\alpha} and the fitted settings (\code{cond_tolerance} and the CVXR
+#'   solver and its options included; at an \eqn{\alpha} with another
+#'   default solver, the options only if \code{solver} was given) and
+#'   returned as \code{model}.
 #'
 #' @param ... Not used.
 #'
@@ -678,8 +714,9 @@ ttest.clsp <- function(object, reset=FALSE, sample_size=50L,
 #'   \item{failures}{Failed fold fits, a list of
 #'     \code{list(alpha, fold, reason)} (folds are 1-based).}
 #'   \item{fits}{Fold fits, a list of
-#'     \code{list(alpha, fold, solver, retry, valid)} (\code{retry}: reason
-#'     of a CLARABEL retry or \code{NULL}).}
+#'     \code{list(alpha, fold, solver, retry, valid)} (\code{retry}: the
+#'     reasons of the Step 2 retries, or the reason of the fold fit's retry
+#'     with CLARABEL, or \code{NULL}).}
 #'   \item{model}{The model refitted with the best \eqn{\alpha} if
 #'     \code{refit} is \code{TRUE} and the result is informative, otherwise
 #'     the unchanged model; its element \code{cv_alpha_result} holds the
@@ -811,6 +848,8 @@ cv_alpha.clsp <- function(object, alphas=c(0, 0.25, 0.5, 0.75, 1), folds=5L,
   fits    <- list()                                    # solver log
   if (is.null(reason)) {
     tmp   <- object
+    # options per alpha (dropped once, not in every fold, if rejected)
+    kws   <- lapply(alphas, function(alpha) .solver.kw(object, alpha))
     perm  <- sample.int(l)                             # random folds
     sizes <- l %/% folds + (seq_len(folds) <= l %% folds)
     ends  <- cumsum(sizes)
@@ -820,10 +859,12 @@ cv_alpha.clsp <- function(object, alphas=c(0, 0.25, 0.5, 0.75, 1), folds=5L,
       tmp$b      <- object$b[-h, ,      drop=FALSE]
       for (a in seq_along(alphas)) {
         retry <- NULL                                  # CLARABEL retry
-        for (kw in list(list(), list(solver="CLARABEL"))) {
-          tmp   <- suppressWarnings(do.call(.refit, c(list(tmp, object,
-                                                           alpha=alphas[a]),
-                                                      kw)))
+        for (n_kw in 1:2) {
+          kw    <- if (n_kw == 1L) kws[[a]] else list(solver="CLARABEL")
+          fit   <- suppressWarnings(.refit(tmp, kw,
+                                           .settings(object, alphas[a])))
+          tmp   <- fit$object
+          if (n_kw == 1L) kws[a] <- list(fit$kw)
           error <- .refit.failure(tmp$status)
           if (is.null(error)) break
           if (is.null(retry)) retry <- paste0(tmp$status$solver, ": ", error)
@@ -842,7 +883,7 @@ cv_alpha.clsp <- function(object, alphas=c(0, 0.25, 0.5, 0.75, 1), folds=5L,
         e          <- (object$b[h, 1L] -               # e = b_M - M·x
                        object$A_base[h, seq_len(n), drop=FALSE] %*%
                        tmp$z[seq_len(n), 1L])
-        rmse[a, f] <- sqrt(mean(e^2))
+        rmse[a, f] <- .rms(e)                          # range-safe
       }
     }
   }
@@ -859,8 +900,8 @@ cv_alpha.clsp <- function(object, alphas=c(0, 0.25, 0.5, 0.75, 1), folds=5L,
                           collapse="; ")), call.=FALSE)
   if (is.null(reason) && sum(valid) < 2L)
     reason <- if (!any(valid)) "no valid \u03b1" else "one valid \u03b1"
-  # scale of b_M: ties if RMSE = 0
-  s_b     <- sqrt(mean(object$b[k + seq_len(l)]^2))
+  # scale of b_M: ties also if RMSE = 0
+  s_b     <- .rms(object$b[k + seq_len(l)])
   tie     <- function(v) object$tolerance * max(abs(v), s_b)
   if (is.null(reason) &&
       (max(abs(mean_r - mean_r[i_one]), na.rm=TRUE) <= tie(mean_r[i_one])))
@@ -878,8 +919,10 @@ cv_alpha.clsp <- function(object, alphas=c(0, 0.25, 0.5, 0.75, 1), folds=5L,
                     .pyfloat(best)), call.=FALSE)
 
   # Refit with the best alpha and return the result
-  if (isTRUE(refit) && is.null(reason))
-    object <- .solve(object, final=object$final, alpha=best, r=object$r_max)
+  if (isTRUE(refit) && is.null(reason))                # fitted settings
+    object <- .refit(object, kws[[match(best, alphas)]],
+                     list(final=object$final, alpha=best, r=object$r_max,
+                          cond_tolerance=object$cond_tolerance))$object
   result  <- list(
     alpha        = alphas,
     cv_rmse_mean = as.numeric(mean_r),
@@ -1017,13 +1060,69 @@ print.summary.clsp <- function(x, ...) {
     stop(.error(sprintf("%s must be a positive whole number.", name)))
   as.integer(x)
 }
-.refit <- function(tmp, object, ..., alpha=object$alpha) {
-  # refit `tmp` (stored A_base and b) with the fitted settings of `object`
-  .solve(tmp, final=object$final, alpha=alpha, r=object$r_max,
-         rcond=object$rcond, tolerance=object$tolerance,
-         bounds=object$bounds, slack_sign=object$slack_sign,
-         iteration_limit=object$iteration_limit,
-         cond_tolerance=object$cond_tolerance, ...)
+.settings <- function(object, alpha=object$alpha) {
+  # the fitted settings of `object` for a diagnostic refit at `alpha`
+  list(final=object$final, alpha=alpha, r=object$r_max, rcond=object$rcond,
+       tolerance=object$tolerance, bounds=object$bounds,
+       slack_sign=object$slack_sign, iteration_limit=object$iteration_limit,
+       cond_tolerance=object$cond_tolerance)
+}
+.solver.kw <- function(object, alpha) {
+  # the solver and its CVXR options of the fit (`solver_args`) for a
+  # diagnostic refit at `alpha` (list() if none apply): all are reused if
+  # `solver` was given; without it, only at an alpha with the default
+  # solver of the fit (OSQP for alpha = 1, CLARABEL for alpha < 1): the
+  # options of one solver (e.g. eps_abs of OSQP) fail in another
+  kw <- object[["solver_args"]]
+  kw <- if (is.null(kw)) list() else as.list(kw)
+  if ("solver" %in% names(kw) && is.null(kw[["solver"]]))
+    kw <- kw[names(kw) != "solver"]                    # NULL: the default
+  if (!is.null(kw[["solver"]]) ||
+      isTRUE(alpha == 1) == isTRUE(object$alpha == 1)) kw else list()
+}
+.rejected <- function(msg) {
+  # whether `msg` reports an option that the solver rejects by its name:
+  # R's "unused argument" (e.g. eps_abs passed to CLARABEL), in the
+  # language of the session, the counterpart of pyclsp's TypeError and
+  # OSQP's "Unrecognized settings" (OSQP and SCS of CVXR ignore an unknown
+  # name)
+  pat <- unique(c("unused argument",
+                  trimws(sub("%s", "", ngettext(1L, "unused argument %s",
+                                                "unused arguments %s",
+                                                domain="R"), fixed=TRUE)),
+                  trimws(sub("%s", "", ngettext(2L, "unused argument %s",
+                                                "unused arguments %s",
+                                                domain="R"), fixed=TRUE))))
+  msg <- as.character(unlist(msg))
+  any(vapply(pat, function(s) any(grepl(s, msg, fixed=TRUE)), NA))
+}
+.refit <- function(tmp, kw, settings) {
+  # refit `tmp` (stored A_base and b) with `settings` (a list, see
+  # .settings) and the solver options `kw` (the solver and its CVXR
+  # options); options that the solver rejects by their name (an error or a
+  # Step 2 status with R's "unused argument", e.g. eps_abs given at a fit
+  # that called no solver and passed to CLARABEL) are dropped and `solver`
+  # is kept; without it, the refit uses the default solvers (as in 3.0.1);
+  # other errors (e.g. of a value out of range) are not handled; returns
+  # list(object, kw): the refitted model and the options used, for the next
+  # refit
+  kw    <- if (is.null(kw)) list() else kw
+  # kw, then `solver` alone, then no options
+  tries <- c(list(kw), if (length(setdiff(names(kw), "solver")))
+                         list(kw[names(kw) == "solver"]))
+  if (length(tries[[length(tries)]]) > 0L) tries <- c(tries, list(list()))
+  for (n in seq_along(tries)) {
+    k_w  <- tries[[n]]
+    last <- n == length(tries)
+    fit  <- tryCatch(do.call(.solve, c(list(tmp), settings, k_w)),
+                     error=function(e) if (!last &&
+                                           .rejected(conditionMessage(e)))
+                                         NULL else stop(e))
+    if (is.null(fit)) next
+    if (last || length(setdiff(names(k_w), "solver")) == 0L ||
+        !.rejected(fit$status[c("final", "retry")]))
+      return(list(object=fit, kw=k_w))
+  }
 }
 .refit.failure <- function(status) {
   # reason of a failed diagnostic refit (NULL if it succeeded)
@@ -1037,7 +1136,9 @@ print.summary.clsp <- function(x, ...) {
   # normalize bounds to (lb, ub) vectors of length n_x
   msg  <- sprintf(paste0("bounds must be NULL, a (lo, hi) pair, or a ",
                          "sequence of %d (or 1) (lo, hi) pairs with lo ",
-                         "\u2264 hi"), n_x)
+                         "\u2264 hi."), n_x)
+  cplx <- function(v) is.complex(v) ||                 # at any depth
+                      (is.list(v) && any(vapply(v, cplx, NA)))
   side <- function(v, s) {
     if (is.null(v)) return(s)
     if (!(is.numeric(v) || is.logical(v)) || length(v) != 1L)
@@ -1053,12 +1154,15 @@ print.summary.clsp <- function(x, ...) {
       return(c(side(v[1L], -Inf), side(v[2L], Inf)))
     stop(.error(msg))
   }
-  if (!is.null(bounds) && (length(bounds) == 0L || is.complex(bounds) ||
-                           (is.list(bounds) &&
-                            any(vapply(bounds, is.complex, NA))) ||
+  # a complex endpoint, also with a zero imaginary part (as.numeric() would
+  # drop the imaginary part), and in a list of pairs (list(list(0, 2i))
+  # was reported as malformed)
+  if (!is.null(bounds) && cplx(bounds))
+    stop(.error("bounds must be real, not complex."))
+  if (!is.null(bounds) && (length(bounds) == 0L ||     # [] is not "NULL"
                            (is.array(bounds) && length(dim(bounds)) > 2L)))
     stop(.error(paste0("bounds must be NULL, a (lo, hi) pair, or a ",
-                       "non-empty sequence of real (lo, hi) pairs.")))
+                       "non-empty sequence of (lo, hi) pairs.")))
   pairs <- if (is.null(bounds))                                  list()   else
            if (is.matrix(bounds)) {
              if (ncol(bounds) != 2L) stop(.error(msg))
@@ -1076,7 +1180,10 @@ print.summary.clsp <- function(x, ...) {
     stop(.error(msg))
   lohi <- if (length(pairs) == 0L) matrix(c(-Inf, Inf), 1L)               else
           do.call(rbind, lapply(pairs, pair))
-  if (any(lohi[, 1L] > lohi[, 2L])) stop(.error(msg))
+  # lo = +Inf or hi = -Inf admits no finite value (zhat failed later)
+  if (any(lohi[, 1L] > lohi[, 2L]) || any(lohi[, 1L] == Inf) ||
+      any(lohi[, 2L] == -Inf))
+    stop(.error(msg))
   list(lb=rep_len(lohi[, 1L], n_x), ub=rep_len(lohi[, 2L], n_x))
 }
 .as.double <- function(x, name="input") {
@@ -1187,28 +1294,86 @@ print.summary.clsp <- function(x, ...) {
   nr <- if (is.null(m)) length(v) %/% max(nc, 1L) else as.integer(m)
   matrix(v, nrow=nr, ncol=nc, byrow=TRUE)
 }
-.norm2 <- function(x) sqrt(sum(as.numeric(x)^2))
+.ldexp <- function(x, k) {
+  # x·2^k, exactly (numpy.ldexp): in two factors, since 2^k alone overflows
+  # or underflows for |k| > 1023
+  k1 <- k %/% 2
+  (x * 2^k1) * 2^(k - k1)
+}
+.exp2 <- function(m) {
+  # exponent e of m = f·2^e, 0.5 <= |f| < 1 (numpy.frexp; 0 for 0 or a
+  # non-finite m): x / 2^e of the largest |x| lies in [0.5, 1)
+  m <- abs(as.numeric(m))
+  e <- ifelse(is.finite(m) & m > 0, floor(log2(m)) + 1, 0)
+  f <- .ldexp(m, -e)                                   # log2 may round
+  e <- ifelse(is.finite(m) & m > 0 & f >= 1, e + 1, e)
+  e <- ifelse(is.finite(m) & m > 0 & f < 0.5, e - 1, e)
+  e
+}
+.norm2 <- function(x) {
+  # ||x||_2 (Frobenius for a matrix) without overflow or underflow: x is
+  # scaled by the power of 2 of its largest entry (exact, so that a norm
+  # within the usual range equals sqrt(sum(x^2)) bit for bit)
+  x <- abs(as.numeric(x))
+  if (length(x) == 0L) return(0)
+  k <- .exp2(max(x))
+  .ldexp(sqrt(sum(.ldexp(x, -k)^2)), k)
+}
+.col.norms <- function(A) {
+  # the Euclidean norms of the columns of A, each scaled as in .norm2
+  A <- abs(as.matrix(A))
+  if (ncol(A) == 0L) return(numeric(0))
+  if (nrow(A) == 0L) return(rep(0, ncol(A)))
+  k <- .exp2(apply(A, 2L, max))
+  .ldexp(sqrt(colSums(.ldexp(A, -rep(k, each=nrow(A)))^2)), k)
+}
+.row.norms <- function(A) {
+  # the Euclidean norms of the rows of A, each scaled as in .norm2
+  .col.norms(t(as.matrix(A)))
+}
+.std <- function(x) {
+  # population SD without overflow or underflow (scaled as in .norm2); 0 if
+  # x is empty or its entries are exactly equal (finite): the mean of e.g.
+  # three entries of 0.1 can round, and its SD is 0, not 1.4e-17
+  x <- as.numeric(x)
+  if (length(x) == 0L || (all(is.finite(x)) && all(x == x[1L])))
+    return(0)
+  k <- .exp2(max(abs(x)))
+  s <- .ldexp(x, -k)
+  .ldexp(sqrt(mean((s - mean(s))^2)), k)
+}
+.rms <- function(x) {
+  # sqrt(mean(x^2)) without overflow or underflow (scaled as in .norm2)
+  x <- as.numeric(x)
+  if (length(x) == 0L) return(NaN)
+  k <- .exp2(max(abs(x)))
+  .ldexp(sqrt(mean(.ldexp(x, -k)^2)), k)
+}
 .pop.sd <- function(x) {                               # population SD
   x <- as.numeric(x)
   if (length(x) == 0L) return(NaN)
-  sqrt(mean((x - mean(x))^2))
+  .std(x)
 }
 .nrmse <- function(res, b) {
-  # NRMSE = ||res||_2 / sqrt(n) / sd(b) (Inf if sd(b) = 0)
-  sdb <- .pop.sd(b)
+  # NRMSE = ||res||_2 / sqrt(n) / sd(b) (Inf if sd(b) = 0), range-safe
+  sdb <- .std(b)
   if (isTRUE(sdb > 0)) .norm2(res) / sqrt(length(b)) / sdb else Inf
 }
 .r2 <- function(res, b) {
-  # R^2 = 1 - ||res||^2 / ||b - mean(b)||^2 (NaN if sd(b) = 0)
-  b <- as.numeric(b)
-  if (isTRUE(.pop.sd(b) > 0)) 1 - .norm2(res)^2 / .norm2(b - mean(b))^2 else
-    NaN
+  # R^2 = 1 - ||res||^2 / ||b - mean(b)||^2 (NaN if sd(b) = 0): b and res
+  # are divided by one power of 2 (of their largest entry), so that neither
+  # the mean of b nor the squares overflow (exact: unchanged in range)
+  b   <- as.numeric(b)
+  res <- as.numeric(res)
+  if (!isTRUE(.std(b) > 0)) return(NaN)
+  k   <- .exp2(max(c(abs(b), abs(res), 0)))
+  b_s <- .ldexp(b, -k)
+  r_s <- .ldexp(res, -k)
+  1 - sum(r_s^2) / sum((b_s - mean(b_s))^2)
 }
 .norm <- function(x) {
-  x <- as.matrix(x)
-  if (length(dim(x)) > 1L && nrow(x) > 1L && ncol(x) > 1L)
-    return(sqrt(sum(x^2)))                             # Frobenius norm
-  sqrt(sum(as.numeric(x)^2))                           # Euclidean norm
+  # Frobenius norm of a matrix, Euclidean norm of a vector (range-safe)
+  .norm2(x)
 }
 .g <- function(x) {
   # Python's format(x, "g")
@@ -1268,3 +1433,4 @@ print.summary.clsp <- function(x, ...) {
     return(.pad(sprintf(paste0("%.", ep, "e"), x), width, FALSE))
   .pad(fixed, width, FALSE)
 }
+# an extra line to even the total number

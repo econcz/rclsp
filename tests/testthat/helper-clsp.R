@@ -1,5 +1,5 @@
 # Ancillary functions of the test suite (independent references computed
-# with base R only, ported from tests/test_clsp.py of pyclsp 5.0.0)
+# with base R only, ported from tests/test_clsp.py of pyclsp 5.1.0)
 TOL     <- 1e-8                                        # numerical tolerance
 X_AP    <- matrix(c(.50, .25,  .25,                    # known AP case
                     .25, 4.75, 5.0,
@@ -16,6 +16,17 @@ ANCHOR  <- "none (anchor feasible)"                    # status$solver
 
 .close <- function(a, b, tol=TOL)
   isTRUE(all(abs(as.numeric(a) - as.numeric(b)) <= tol))
+
+.rel_err <- function(x, ref) {
+  # largest error relative to each component (absolute for zeros)
+  x   <- as.numeric(x)
+  ref <- as.numeric(ref)
+  max(abs(x - ref) / pmax(abs(ref), 1))
+}
+
+.all_close <- function(a, b, rtol=1e-5, atol=1e-8)     # numpy's allclose
+  isTRUE(all(abs(as.numeric(a) - as.numeric(b)) <=
+             atol + rtol * abs(as.numeric(b))))
 
 .ap_matrix <- function(m, p)                           # row, then column sums
   rbind(kronecker(diag(m), matrix(1, 1, p)),
@@ -92,6 +103,16 @@ ANCHOR  <- "none (anchor feasible)"                    # status$solver
       best <- list(f=sum((z - z0)^2), z=z)
   }
   best$z
+}
+
+.in_y <- function(kw, u) {
+  # u in the units of the Step 2 variable y = (u - u_hat) / s_d (u_hat: the
+  # bounded Step 1 fit, s_d = min(||u_hat - zhat0||_inf, ||u_hat||_inf)),
+  # for a fit with Z = I and without scale
+  m   <- do.call(clsp, utils::modifyList(kw, list(final=FALSE)))
+  u_h <- as.numeric(m$zhat)
+  s_d <- min(max(abs(u_h - as.numeric(m$zhat0))), max(abs(u_h)))
+  (as.numeric(u) - u_h) / s_d
 }
 
 .warns <- function(expr) {

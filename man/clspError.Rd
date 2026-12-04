@@ -111,7 +111,16 @@ number of columns in A: ....} \code{Z} acts on all columns of
 \code{A} (x and the slacks of \code{S}), so it is (n + s) x (n + s).
 \item \strong{bounds must be NULL, a (lo, hi) pair, or a sequence of
 ... (or 1) (lo, hi) pairs with lo ≤ hi.} Malformed \code{bounds},
-\code{NaN} or lo > hi.
+\code{NaN}, lo > hi, lo = \code{Inf} or hi = \code{-Inf} (which
+admit no finite value and failed later, with "Pseudoinverse estimate
+zhat failed." or an internal R error).
+\item \strong{bounds must be real, not complex.} A complex endpoint in
+\code{bounds} (also with a zero imaginary part, and at any depth of a
+list of pairs), which would lose its imaginary part.
+\item \strong{bounds must be NULL, a (lo, hi) pair, or a non-empty
+sequence of (lo, hi) pairs.} An empty \code{bounds} (e.g.
+\code{list()}, which meant no bounds) or an array of more than 2
+dimensions.
 \item \strong{bounds require a diagonal (0/1) Z. / scale requires a
 diagonal (0/1) Z.} \code{bounds}, \code{slack_sign = TRUE} or
 \code{scale = TRUE} combined with a non-diagonal \code{Z}.

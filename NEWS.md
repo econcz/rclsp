@@ -1,3 +1,302 @@
+# rclsp 3.1.0
+
+Version 3.1.0 implements the methodology of pyclsp 5.1.0. The bounded first
+step judges every variable against the magnitude of its own terms, and the
+α = 1 polish of the second step checks every row and releases the variables
+that an unmet row needs, so that small cells next to large ones are no longer
+set to their bound; the diagnostic refits keep the `cond_tolerance` and the
+CVXR solver and options of the fit. The second step also checks every row of
+the point it returns, and it is solved in the correction from the bounded
+first-step fit with every row scaled to its own terms and every bound to the
+size of its variable, and the variables that a row holds at a bound are set to
+it, so that its solvers meet small rows next to large ones for every α; with a
+diagonal `Z`, its solution is then polished to the exact minimizer for every
+α, so that small variables next to large ones are also optimal. Every
+tolerance of a row or a variable is componentwise, with an absolute floor
+equal to the rounding error of the quantity computed, and the least-squares
+solves of the first step are refined once in the rows, so that they meet small
+rows next to large ones with any BLAS. Exact zero rows are left out of A_k,
+blocks of `A` with no unknown in common are solved apart when their scales
+differ by more than 10⁶, and a warning reports a connected block whose rows
+differ in scale by more than 10¹², the supported range.
+
+The examples below give the results of rclsp 3.0.1 where they differ from
+those of pyclsp 5.0.1 (see the CHANGELOG of pyclsp for its tests on random
+tables).
+
+## Added
+* Connected blocks (README, *Connected Blocks and Row Scales*): with `r` = 1
+  (or without `M` rows) and a diagonal `Z`, the connected blocks of `A`·`Z`
+  (rows joined by its exact nonzeros, no threshold) are solved apart, Step 1
+  and Step 2 each at its own scales (with the singular-value cutoff of the
+  whole model, so that the split changes the computation, not the estimator),
+  when their scales (the largest row term |b_i| + (|`A`|·|c|)_i, c the point
+  of the bounds nearest 0) differ by more than 10⁶; `zhat0`, `zhat`, `z`,
+  `fixed`, `fixed_at`, `rank`, `sv_discarded` and ρ = sqrt(Σ ρ_k² + Σ b_i²)
+  are assembled, and the statuses combined (the first `step1` other than
+  *"converged"*, the first fallback, else *"optimal_inaccurate"* if a block
+  has it, the solvers that ran, the retries joined, `polish` if every block
+  that ran a solver was polished, the largest `tol_v` and `kkt_error`). An
+  unknown in no row takes its anchor 0 clipped to its bounds. In one solve,
+  the rounding of a large block reached the rows of a small one: `C` = I₂, `b`
+  = (1, 10¹⁵) with 0 ≤ x₁ ≤ 2 gave zhat = (0, 10¹⁵) with ρ = 1 instead of 0 (z
+  = (1, 10¹⁵) only through the feasible anchor of Step 2). Found in an
+  external review.
+* A warning ("the rows of a connected block of A differ in scale by a factor
+  of … (> 1e+12): its small rows are met only to the rounding of its large
+  ones, and their fit may be inaccurate") when, in a connected block of A_k,
+  the row scales (|`A`|·|zhat| + |`b`|)_i differ by more than 10¹² (the
+  supported range; rows whose terms are rounding noise do not count): its
+  small rows are met only to the rounding of the large ones (about eps times
+  their terms), also when the status is *"optimal"* and `polish` `TRUE`. In an
+  external review of pyclsp, the first failures appeared at about 5·10¹⁴.
+  README: *Limitations*, *Connected Blocks and Row Scales*, *Warnings and
+  Troubleshooting*.
+* Field `solver_args` of the fitted object: the CVXR options of the fit
+  (`solver`, upper-cased, and the solver settings passed in `...`; `list()` if
+  none were given), reused by the refits of `corr()`, `ttest()` and
+  `cv_alpha()` (pyclsp: `solver_kwargs`).
+* Import of the package highs (≥ 1.14): `highs::highs_solve()` solves the
+  linear programs of the exact polish of Step 2 (see *Fixed*), as scipy's
+  `linprog(method = "highs")` in pyclsp.
+
+## Changed
+* Step 2 no longer compares ‖A_k z − w*‖₂ with tol_ve = sqrt(`tolerance`)·f, a
+  tolerance in the scale of the largest rows (f ≈ ‖`b`‖₂), which does not see
+  a small row missed by 100 %: every row is checked in its own terms instead
+  (see *Fixed*). The two normwise checks left, the error in the units of z (≤
+  tol_v = sqrt(`tolerance`)·s_u, reported in `status$tol_v`) and the objective
+  (not worse than that of zhat), can only reject a point.
+* `status$retry` lists the reasons of all retries of Step 2, separated by ";
+  ", and `status$polish` is reported for every α (with a diagonal `Z`, the
+  exact polish applies to every α).
+* Documentation: `status$polish` `TRUE` means that the polished point passed
+  the checks of every row in its own terms; it does not guarantee that every
+  small total is met (outside the supported range of row scales, see *Added*).
+  The README and the help page of `clsp()` describe the componentwise
+  tolerances, the floors, the polishes and the blocks; the help pages of
+  `corr()`, `ttest()`, `cv_alpha()` and `clspError` describe the reuse of
+  `cond_tolerance` and `solver_args`, the tail probabilities of `ttest()` and
+  the new errors.
+* Documentation: the tie rule of `cv_alpha()` is stated as implemented (also
+  in pyclsp): the largest valid α is selected if its mean RMSE lies within the
+  tie tolerance of the smallest one, otherwise the α with the smallest mean
+  RMSE; the former wording ("ties are resolved in favor of the largest valid
+  α") also covered ties between other α, which are not resolved.
+
+## Fixed
+* The bounded first step releases a variable from its bound when its KKT
+  violation exceeds the rounding level of its gradient, f_j = (|A_k|ᵀe)_j /
+  w_j, made up of the rounding levels of its own rows, e_i = 10·eps·((n_i +
+  1)·(|A_k|·|z| + |`b`|)_i + (|A_k|·σ)_i), plus
+  30·eps·(|U_k|·Σ_k·|V_k|ᵀ·|z|)_i for a truncated A_k (n_i: the coefficients
+  of row i above the rounding noise; σ_j: the size of z_j in its largest row;
+  a normwise level, 10·eps·‖a_j‖₂·(‖|A_k|·|z|‖₂ + ‖`b`‖₂) / w_j ≈ 4.4, kept x
+  at 0 in x = 1, y = 10¹⁵ with 0 ≤ x ≤ 2), and accepts a solution when every
+  violation is ≤ tol_j = max(`tolerance`·(|A_k|ᵀ(|A_k|·|z| + |`b`|))_j / w_j,
+  f_j), instead of one normwise tolerance tol_g = `tolerance`·min(max(1,
+  ‖A_kᵀ`b`‖_∞), ‖A_k‖_F·‖`b`‖₂) for both. tol_g hid the violation of a small
+  variable next to large ones, and the estimate was reported as *"converged"*
+  and *"optimal"*: a table with row totals, column totals and a known diagonal
+  all equal to (10⁸, 1, 1, 1) and bounds (0, 2·10⁸), which exclude no feasible
+  table, was returned with the three unit cells at 0 (violation 3 < tol_g =
+  4.47, ρ = 3.0000001 instead of 0), and `C` = I₂, `b` = (10⁸, 1) with bounds
+  (0, 2·10⁸) gave zhat = (10⁸, 0). Such problems, reported as *"converged"* by
+  3.0.1, can now end in the CVXR BVLS fallback with a warning or need a larger
+  `iteration_limit`. A repeated active set (a cycle) whose point passes the
+  verification ends with *"converged"*, and the CVXR BVLS fallback snaps a
+  component to a bound within `tolerance` times its own size (3.0.1: times the
+  largest component). The result no longer depends on a common rescaling of
+  `C` and `b` (before, `C` = c·I₂, `b` = c·(6·10⁷, 1) and bounds (0, 1.2·10⁸)
+  gave (6·10⁷, 1) for c = 1 and (6·10⁷, 0) for c = 10⁻⁶). Found in an external
+  review.
+* In the bounded first step, a free variable whose least-squares value lies
+  beyond its bound by less than tol_b, but whose clipping changes a row of A_k
+  z by more than its rounding level (|a_ij|·|z_j − bound| > e_i), is fixed at
+  the bound and the free problem is solved again; before, it was clipped and
+  kept free, which left the other free variables off their optimum (rows x₁ =
+  −1, x₂ = 1, x₁ + x₂ = 0, x₃ = 10⁸ with x ≥ 0 gave zhat = (0, 1, 10⁸) and ρ =
+  1.414 instead of (0, 0.5, 10⁸) and ρ = 1.225, *"converged"*). The bound
+  tolerance is componentwise, tol_b,j = `tolerance`·min_i (|A_k|·|z| +
+  |`b`|)_i / |a_ij| (the size of z_j in its smallest row), at least the
+  rounding level of its rows, min_i e_i / |a_ij|, instead of
+  `tolerance`·max|`b`| / max|`A`·`Z`| for every variable, which accepted a
+  step that crossed the bound of a cell of 1 next to 10¹⁵ by up to 1.5·10⁷ and
+  clipped it there. Found in an external review.
+* The α = 1 polish of Step 2 accepts a polished point only if every row
+  satisfies |A_k z − w*|_i ≤ `tolerance`·(|A_k|·|z| + |w*|)_i, plus the floor
+  fl_i of the row (the rounding of its unknowns and of a truncated A_k),
+  instead of the normwise check of ‖A_k z − w*‖₂, and each variable's bound
+  violation within `tolerance` times its own size; a point that fails this
+  check has the variables that it fixed in its unmet rows released (not those
+  with equal bounds or with coefficients at the rounding noise in these rows)
+  and is projected once more, until an active set repeats (at most 21 per
+  detection), and a point so reached is accepted only if it meets every row
+  and the sign conditions of its multipliers at the rounding level. If no
+  polished point meets every row, the one closest to them is returned if it is
+  closer than the verified solver solution, which is kept otherwise, with
+  `polish` `FALSE`. Before, a small variable within tol_v =
+  sqrt(`tolerance`)·s_u of its bound was fixed there and the result was
+  accepted, *"optimal"* with `polish` `TRUE`: a 2×2 table with row totals (10⁸
+  + 1, 10⁷), column totals (1, 1.1·10⁸) and x ≥ 0 was returned with the column
+  total 1 fitted as 0, tables with totals (S, 1, 1, 1) and x ≥ 0 with the
+  small totals fitted as 0, and a 4×4 table with a unique solution (a spanning
+  tree, the other cells fixed by bounds (0, 0)) with its cells 13.13 and 8.79
+  next to 6.3·10⁹ at 0. The active set is detected within sqrt(`tolerance`),
+  `tolerance`^(3/4) and `tolerance` times each variable's own size (3.0.1:
+  tol_v, sqrt(tol_v·`tolerance`·s_u) and `tolerance`·s_u, in the scale of the
+  largest unknowns). Found in an external review.
+* Step 2 checks every row of its result, not only ‖A_k z − w*‖₂: the anchor is
+  returned without a solver only if each of its components lies within
+  `tolerance` times its own size of its bounds and every row satisfies |A_k z
+  − w*|_i ≤ (`tolerance` + 30·eps)·(|A_k|·|z| + |w*|)_i + fl_i, and the
+  returned z (of a solver, the polish or the anchor) only if every row
+  satisfies |A_k z − w*|_i ≤ sqrt(`tolerance`)·(|A_k|·|z| + |w*|)_i + fl_i;
+  otherwise zhat, which meets every row, is returned with *"fallback:
+  verification failed: a row of A_k·z = w\* is unmet by … times its
+  tolerance"* and a warning (after the retries). The floor fl_i =
+  10·eps·(|A_k|·σ)_i, plus 30·eps·(|U_k|·Σ_k·|V_k|ᵀ·|z|)_i if singular values
+  were discarded, replaces the floor 30·eps·f of the largest rows (55 at
+  ‖`b`‖₂ = 8.2·10¹⁵) in every check of a row. Before, x + y = 0, y + z = 1, t
+  = 10⁸ with x ≥ 0 (exact solution (0, 0, 1, 10⁸)) was returned as (0, 1/3,
+  2/3, 10⁸), which misses the first row by 100 % (but by only 1/3 normwise),
+  with ρ = 1/3 from the first step and *"optimal"* for every α; with
+  `tolerance` = 10⁻¹², the solvers missed that row by 0.23, 0.245, 0.28 and
+  0.287 at α = 0, 0.35, 0.5 and 1, also *"optimal"*. With the rows x₁ + 2x₂ +
+  x₃ + x₄ = 23 and 2(x₂ + x₃ + x₄) = 23 next to x₅ + 2x₆ + 2x₇ = 8.2·10¹⁵ (0 ≤
+  x₂ ≤ 4, x₃, …, x₇ ≥ 0), every α returned the clipped anchor (4.6, 4, 2.3,
+  2.3), which misses both rows by 5.8 (`residual` 8.2), *"optimal"* with
+  `status$solver` *"none (anchor feasible)"* and no warning, instead of z* =
+  (7.5, 4, 3.75, 3.75). Now every α returns a minimizer that meets these rows
+  (the points above for α > 0; at α = 0, the Lasso minimizer is not unique),
+  also with `tolerance` = 10⁻¹². Found in an external review.
+* Step 2 is solved in the correction y = (u − u_hat)/s_d from the bounded Step
+  1 fit u_hat, which meets every row, with s_d = min(‖u_hat − u_a‖∞, s_u), and
+  every equality row is divided by its own terms at u_hat (at least
+  `tolerance`·(|A_k|·σ)_i; at most s_d times its largest coefficient), instead
+  of v = u/s_u with every row divided by one scale f ≈ ‖`b`‖₂; likewise, each
+  bound is multiplied by s_d/v_j, v_j = |u_hat_j| (at least `tolerance`·s_u,
+  at most s_d), except for OSQP and the first try of SCS, and for 0 < α < 1
+  the objective is divided by 1 − α + α·s_d. The absolute tolerances of the
+  solver then apply to each row and bound in its own scale. CLARABEL (the
+  default solver for α < 1, the retry of OSQP or passed as `solver`) is run
+  once more with `static_regularization_constant` = 1e-12 (default 1e-8) if it
+  fails, returns *"optimal_inaccurate"* or fails verification, unless this
+  option is passed to CLARABEL, and a given SCS is retried once with scaled
+  bounds; `status$retry` lists the reasons of all retries. Before, a small row
+  next to large ones was met only to about 10⁻⁹·f; a 2×2 table with row totals
+  (10⁹ + 3, 10), column totals (10, 10⁹ + 3) and x ≥ 0 was returned at α = 0.5
+  as x = (698, 999985768, 8487, 698), *"optimal_inaccurate"*, for (10, 10⁹ −
+  7, 0, 10); a 3×4 table with one cell 10⁸ times the others had a `residual`
+  of 114.6 at α = 0.5 (*"optimal_inaccurate"*), and fell back to zhat at α =
+  0.35 and 0.5 in units of 10⁹; with x + y = 0.5 − 1.5·10⁻⁶ instead of x + y =
+  0 in the example of the previous item, the anchor, which misses the first
+  row by 10⁻⁶, was returned. These are now met to their rounding (`residual`
+  4.5·10⁻⁸ for the 3×4 table at α = 0.5, at most 3.9·10⁻¹⁶ for the last
+  example). The Lasso example of the README (Example 4; non-unique minimizers
+  with the same objective) returns another optimal solution, and the
+  `cv_alpha()` example (Example 6) selects α = 0 in 12 of 20 replications
+  instead of 13.
+* Step 2 sets a variable that its row holds at a bound to that bound: if w*_i
+  lies within the rounding of the row's own terms (plus its floor fl_i) of the
+  smallest (largest) value of row i over the bounds, counting only its
+  coefficients above sqrt(eps) times its largest one, each variable with such
+  a coefficient must lie at the bound that attains it, and the solver's value
+  is replaced by that bound if it is within sqrt(`tolerance`) times the
+  variable's own size. The solvers leave such variables at their own
+  resolution, and the clipped point could miss the row (on the trade table of
+  the tests, with the diagonal fixed by bounds (0, 0) and zero rows, cells
+  were off their bounds by about 10⁻⁶ at α = 0, 0.35 and 0.5).
+* Exact zero rows of `A`·`Z` are left out of A_k: an inconsistent one adds
+  b_i² to ρ² and `residual`², and they do not count in the default cutoff,
+  which a zero row appended to diag(1, 2.3·10⁻⁸) made discard 2.3·10⁻⁸ (x =
+  (1, 0) and ρ = 1 for `b` = (1, 1, 0) instead of x₂ = 4.3·10⁷);
+  `sv_discarded` holds min(m, n) − `rank` values, padded with zeros, so that
+  it shows a zero for a zero row only while the rows kept are fewer than the
+  columns. Found in an external review.
+* In the residual-sign refinement (`r` > 1), an entry of e_M counts as 0 if
+  |e_i| ≤ `tolerance`·(|`b`_M| + |`M`|·|x|)_i, in the terms of its own row,
+  instead of `tolerance`·max(‖`b`‖₂, ‖`M`x‖₂), which zeroed the misfit of a
+  small row next to large ones and left its residual sign out of `Q`.
+* Step 1 refines the minimum-norm estimate zhat0 and the least-squares
+  solutions on the free columns of the bounded first step once in the rows of
+  A_k: the residual of every row is solved again with the same pseudoinverse,
+  and the correction is kept if no row's residual grows by more than its
+  rounding, 10·eps·(n_i + 1)·(|A_k|·|z| + |`b`|)_i. The SVD and the basis U_k
+  mix the rows at the rounding level of the largest ones, so that the accuracy
+  of small rows depended on the BLAS: with OpenBLAS, pyclsp 5.0.1 met the rows
+  of 23 of the previous examples next to a row of 8.2·10¹⁴ only to x₁ = 7.440
+  instead of 7.5, while rclsp 3.0.1 with the BLAS of its tests met them
+  exactly at 8.2·10⁹. The correction lies in the range of the pseudoinverse,
+  so that zhat0 stays the minimum-norm solution. Found in an external review.
+* Step 2 with a diagonal `Z` polishes a verified solver solution (for α = 1,
+  after the polish on its active set) to the exact minimizer by a primal
+  active-set method whose tolerances are those of each row, variable and
+  optimality condition (README, *Exact polish*; its linear programs are solved
+  by `highs::highs_solve()`); the polished point is kept only if it meets
+  every row in its own terms, the normwise checks of the solution, and its
+  objective is not larger than that of the solver solution, else the solver
+  solution is kept, with `status$polish` `FALSE`. Before, the solver met the
+  optimality conditions only relative to the largest terms: x + y = 3 with 0 ≤
+  x ≤ 2, y ≥ 0, next to an independent block with the total 2·10⁸, gave (x, y)
+  = (1.31, 1.69) at α = 0 and (0, 2073.7) at α = 0.35 (*"optimal_inaccurate"*,
+  `residual` 2075) instead of (1.5, 1.5) (found in an external review); at α =
+  1, the polish on the active set fixed x₂ of `C` = [[1, 1, 0, 1], [0, 1, 1,
+  0]], `b` = (S + 27, 54 − S), −20 ≤ x₂ ≤ 70, x₄ ≤ 0 at its bound −20 instead
+  of 27 for S = 10¹⁰, *"optimal"* (at α = 0.35, the fit fell back to zhat).
+  Both are now exact for every α.
+* `cv_alpha(refit = TRUE)` refits with the `cond_tolerance` of the fit instead
+  of resetting it to the default, which changed κ(`A`) and the sensitivity
+  bands (e.g. 4.417 → 8.342 with `cond_tolerance = 0.2`) and later `corr()`
+  refits. The refits of `ttest(simulate = TRUE)` and the fold fits of
+  `cv_alpha()` pass it as well. Found in an external review.
+* The refits of `corr()`, `ttest(simulate = TRUE)` and `cv_alpha()` reuse the
+  CVXR solver and its options (`solver_args`); before, they used the default
+  solver, so that e.g. a Lasso fit with `solver = "SCS"` was refitted by
+  `cv_alpha(refit = TRUE)` with CLARABEL and could return another of its
+  minimizers. Options given without `solver` are reused only at an α with the
+  same default solver (OSQP for α = 1, CLARABEL for α < 1), since the settings
+  of one solver are rejected by another; options that the solver of a refit
+  rejects by their name (R's "unused argument", in any language of the
+  session) are dropped for the refits, and `solver` is kept; other errors
+  (e.g. for a value out of range) still make the refits fail.
+* A complex endpoint in `bounds` at any depth of a list of pairs (also with a
+  zero imaginary part) signals "bounds must be real, not complex." (before,
+  only a complex `bounds` or pair was rejected, with the message for malformed
+  `bounds`), and lo = `Inf` or hi = `-Inf`, which admit no finite value and
+  failed later ("Pseudoinverse estimate zhat failed." or an internal R error),
+  signal the message for malformed `bounds`. Found in an external review.
+* `ttest()`: `p_one_right` is computed as P(T ≥ t)
+  (`pt(t, df, lower.tail = FALSE)`) instead of 1 − `p_one_left`, which was 0
+  for a large t (e.g. t = 12.9 with `sample_size` = 2000: 0 instead of
+  6.2·10⁻³⁷, while `p_two_sided` was 1.2·10⁻³⁶); the help page and the README
+  describe `p_one_left` and `p_one_right` as the tail probabilities of the t
+  statistic, not as P(nrmse ≤ null mean) and P(nrmse ≥ null mean). Found in an
+  external review.
+* `rho`, `residual`, `status$eq_error`, `nrmse`, `r2_partial`,
+  `nrmse_partial`, the sensitivity bands (`z_lower`, `z_upper`) and the norms
+  of `corr()`, `ttest()` and `cv_alpha()` are computed without overflow or
+  underflow, each vector scaled by the power of 2 of its largest entry
+  (exactly, so that results within the usual range are unchanged bit for bit):
+  with `C` = `rbind(1, 0)` and `b` = (s, s), x = s was right, but ρ =
+  `residual` = 0 at s = 1e-170 and `Inf` at s = 1e155 (exact: |s|), with no
+  warning, and the lower sensitivity band was `-Inf`. Found in an external
+  review.
+* With `scale = TRUE`, the column lengths of `A`·`Z` are computed without
+  overflow or underflow, and so are the column weights of the bounded first
+  step and the error in the units of z of Step 2: `C` = [s, 2s] and `b` = s,
+  whose scaled minimum-norm solution is x = (0.5, 0.25) for every s > 0, gave
+  (0.2, 0.4) at s = 1e-170 (*"optimal"*, no warning) and (0, 0) with `rank` 0
+  at s = 1e155, and with `bounds = c(0, NA)`, scaled or not, an internal R
+  error ("missing value where TRUE/FALSE needed") at s = 1e155. Found in an
+  external review.
+* `r2_partial`, `nrmse_partial` and `nrmse` no longer overflow through the
+  mean or the standard deviation of `b` (`b`_M): with `M` = `rbind(1, 0, 0)`
+  and `b` = s·(0.75, 0.6, 0.5), the three were `NaN` at s = 1e307 and 1e308
+  (now −18.26, 4.389 and 4.389, as at s = 1). `b`_M and its residuals are
+  divided by one power of 2 before the mean and the squares (exactly, so that
+  results in range are unchanged). Found in an external review.
+
 # rclsp 3.0.1
 
 Version 3.0.1 fixes the defects found in an external review of version 3.0.0

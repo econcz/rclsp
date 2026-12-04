@@ -38,6 +38,22 @@
 #'     \eqn{(\mathbf{Z}\mathbf{A}^\top\mathbf{A}\mathbf{Z})^{+}
 #'     \mathbf{Z}\mathbf{A}^\top\mathbf{b}} without squaring the condition
 #'     number of \eqn{\mathbf{A}\mathbf{Z}}.
+#'   \item \strong{Exact zero rows.} A row of \eqn{\mathbf{A}\mathbf{Z}}
+#'     whose coefficients are all exactly 0 is left out of
+#'     \eqn{\mathbf{A}_k}: with \eqn{b_i \ne 0}, it adds \eqn{b_i^2} to
+#'     \eqn{\rho^2} and \code{residual}\eqn{^2}; it does not count in the
+#'     default cutoff (a zero row appended to diag(1, 2.3e-8) discarded
+#'     2.3e-8).
+#'   \item \strong{Iterative refinement.} \code{zhat0} and the least-squares
+#'     solutions on the free columns of the bounded Step 1 are refined once
+#'     in the rows of \eqn{\mathbf{A}_k}: the residual of every row is solved
+#'     again with the same pseudoinverse, and the correction is kept if no
+#'     row's residual grows by more than its rounding,
+#'     \eqn{10\,\epsilon\,(n_i + 1)(|\mathbf{A}_k||\mathbf{z}| +
+#'     |\mathbf{b}|)_i} (\eqn{n_i}: the nonzero coefficients of row
+#'     \eqn{i}). The SVD mixes the rows at the rounding level of the
+#'     largest ones; the correction solves each row in its own scale and
+#'     keeps \code{zhat0} the minimum-norm solution.
 #'   \item \strong{Bounds.} With \code{bounds} and/or \code{slack_sign},
 #'     \code{zhat} solves \eqn{\min \|\mathbf{b} - \mathbf{A}_k\mathbf{z}\|_2}
 #'     subject to the bounds by bounded-variable least squares (BVLS), the
@@ -46,37 +62,50 @@
 #'     columns (expressed in the orthonormal basis \eqn{\mathbf{U}_k} of the
 #'     range of \eqn{\mathbf{A}_k}) are taken up to the first blocking
 #'     bound, and the fixed variable with the largest violation of the KKT
-#'     conditions is released until none is left.
+#'     conditions above the rounding level of its gradient is released
+#'     until none is left.
 #'   \item \strong{KKT check.} The gradient of column \eqn{j} is weighted by
 #'     its length relative to the longest column,
 #'     \eqn{g_j = \mathbf{a}_j^\top(\mathbf{A}_k\mathbf{z} - \mathbf{b}) /
 #'     w_j}, \eqn{w_j = \|\mathbf{a}_j\|_2 / \max_k \|\mathbf{a}_k\|_2}, so
 #'     that a short column with a small gradient that can still fit
-#'     \eqn{\mathbf{b}} is not overlooked. The result is verified by the
-#'     full KKT conditions with \eqn{tol_g =} \code{tolerance}
-#'     \eqn{\cdot \min(\max(1, \|\mathbf{A}_k^\top\mathbf{b}\|_\infty),
-#'     \|\mathbf{A}_k\|_F \|\mathbf{b}\|_2)}
-#'     (\eqn{\|\mathbf{A}_k\|_F^2} for \eqn{\mathbf{b} = 0}), so that
-#'     rescaling \code{C} and \code{b} by a common factor does not change
-#'     the estimate.
-#'   \item \strong{Bound tolerance.} It is \code{tolerance}
-#'     \eqn{\cdot \max|\mathbf{b}| / \max|\mathbf{A}\mathbf{Z}|}
-#'     (\eqn{\max|\mathbf{b}|} if \eqn{\mathbf{A}\mathbf{Z} = 0},
-#'     \code{tolerance} if \eqn{\mathbf{b} = 0}) in the units of
-#'     \eqn{\mathbf{z}} (divided by \eqn{d_j} with \code{scale = TRUE}).
-#'   \item \strong{Fallback.} A cycle, \code{iteration_limit} passes or a
-#'     failed verification switch, with a warning, to a bounded
-#'     least-squares fallback solved by \pkg{CVXR} (CLARABEL), whose
-#'     solution is verified in the same way (the Python package uses
-#'     \code{scipy.optimize.lsq_linear(method = "bvls")} here). If the
-#'     fallback fails too, the last feasible point is kept with a warning.
+#'     \eqn{\mathbf{b}} is not overlooked. A fixed variable is released if
+#'     its violation exceeds \eqn{f_j = (|\mathbf{A}_k|^\top\mathbf{e})_j /
+#'     w_j}, the rounding level of \eqn{g_j} made up of the rounding levels
+#'     \eqn{e_i} of its own rows, and the result is verified by the full
+#'     KKT conditions of every variable within its own tolerance
+#'     \eqn{tol_j = \max(}\code{tolerance}
+#'     \eqn{\cdot (|\mathbf{A}_k|^\top(|\mathbf{A}_k||\mathbf{z}| +
+#'     |\mathbf{b}|))_j / w_j, f_j)}, so that a small variable next to
+#'     large ones is checked in its own scale and rescaling \code{C} and
+#'     \code{b} by a common factor does not change the estimate. A repeated
+#'     active set (a cycle) whose point passes this verification ends with
+#'     \code{"converged"}.
+#'   \item \strong{Bound tolerance.} One per variable: \code{tolerance}
+#'     times the size of \eqn{z_j} in its smallest row,
+#'     \eqn{\min_i (|\mathbf{A}_k||\mathbf{z}| + |\mathbf{b}|)_i /
+#'     |a_{ij}|} (in \eqn{\mathbf{u}} with \code{scale = TRUE}), at least
+#'     the rounding level of its rows. A least-squares step beyond a bound
+#'     by more than this tolerance is interpolated to the first blocking
+#'     bound; within it, the step is clipped, and a variable whose clipping
+#'     changes a row of \eqn{\mathbf{A}_k\mathbf{z}} by more than its
+#'     rounding level is fixed at the bound and the free problem is solved
+#'     again.
+#'   \item \strong{Fallback.} A cycle at a point that fails the
+#'     verification, \code{iteration_limit} passes or a failed verification
+#'     switch, with a warning, to a bounded least-squares fallback solved by
+#'     \pkg{CVXR} (CLARABEL), whose solution is verified in the same way
+#'     (the Python package uses
+#'     \code{scipy.optimize.lsq_linear(method = "bvls", tol = 1e-15)} here).
+#'     If the fallback fails too, the last feasible point is kept with a
+#'     warning.
 #'   \item \strong{Refinement.} If \eqn{r > 1} and the problem has model
 #'     rows, Step 1 is repeated with
 #'     \eqn{\mathbf{Q} = \mathrm{diag}(-\mathrm{sign}(\mathbf{e}_M))},
 #'     \eqn{\mathbf{e}_M = \mathbf{b}_M - \mathbf{M}\mathbf{x}}, whose
 #'     entries with \eqn{|e_i| \le} \code{tolerance}
-#'     \eqn{\cdot \max(\|\mathbf{b}\|_2, \|\mathbf{M}\mathbf{x}\|_2)} are
-#'     set to zero.
+#'     \eqn{\cdot (|\mathbf{b}_M| + |\mathbf{M}||\mathbf{x}|)_i}, within the
+#'     tolerance of the row's own terms, are set to zero.
 #' }
 #'
 #' \strong{Step 2.} If \code{final} is \code{TRUE}, \eqn{\mathbf{z}}
@@ -91,63 +120,147 @@
 #'   \item \strong{rho and residual.}
 #'     \eqn{\rho = \|\mathbf{b} - \mathbf{w}^*\|_2} (\code{rho}) is the
 #'     smallest residual of the retained system \eqn{\mathbf{A}_k} under
-#'     the bounds; \code{residual} is that of the returned \eqn{\mathbf{z}}
-#'     on the original \eqn{\mathbf{A}}. They agree up to solver accuracy
-#'     unless singular values were discarded. \eqn{\rho = 0} is
-#'     feasibility within the numerical rank, not exactness.
-#'   \item \strong{Feasible anchor.} If the anchor \code{zhat0} and its
-#'     version clipped to the bounds satisfy the constraints within
-#'     \code{tolerance} \eqn{\cdot s_u} (bounds and the error in the units
-#'     of \eqn{\mathbf{z}}) and \code{tolerance} \eqn{\cdot f} (equality
-#'     rows), the clipped anchor is returned without a solver
+#'     the bounds (with the exact zero rows of \eqn{\mathbf{A}\mathbf{Z}},
+#'     \eqn{w^*_i = 0}); \code{residual} is that of the returned
+#'     \eqn{\mathbf{z}} on the original \eqn{\mathbf{A}}. They agree up to
+#'     solver accuracy unless singular values were discarded.
+#'     \eqn{\rho = 0} is feasibility within the numerical rank, not
+#'     exactness.
+#'   \item \strong{Componentwise tolerances.} Every tolerance of a row or a
+#'     variable is in its own terms: a row is held to
+#'     \eqn{(|\mathbf{A}_k||\mathbf{z}| + |\mathbf{w}^*|)_i} plus its floor
+#'     \eqn{fl_i = 10\,\epsilon\,(|\mathbf{A}_k|\boldsymbol{\sigma})_i},
+#'     the rounding of its unknowns (\eqn{\sigma_j}: the size of \eqn{z_j}
+#'     in its largest row,
+#'     \eqn{\max_i (|\mathbf{A}_k||\hat{\mathbf{z}}| + |\mathbf{w}^*|)_i /
+#'     |a_{ij}|} over the coefficients above \eqn{\sqrt{\epsilon}} of the
+#'     largest of column \eqn{j}), plus
+#'     \eqn{30\,\epsilon\,(|\mathbf{U}_k|\boldsymbol{\Sigma}_k
+#'     |\mathbf{V}_k|^\top|\mathbf{z}|)_i} if singular values were
+#'     discarded; a bound is held to the size of its own variable. Two
+#'     normwise checks, which can only reject a point, use
+#'     \eqn{s_u = \|\hat{\mathbf{z}}\|_\infty} (else
+#'     \eqn{\|\hat{\mathbf{z}}_0\|_\infty}, else 1; in \eqn{\mathbf{u}}
+#'     with \code{scale = TRUE}): the error in the units of
+#'     \eqn{\mathbf{z}} and the objective.
+#'   \item \strong{Feasible anchor.} If every component of the anchor
+#'     \code{zhat0} lies within \code{tolerance} times its own size of its
+#'     bounds (plus the rounding of \code{zhat0}), the error of the clipped
+#'     anchor in the units of \eqn{\mathbf{z}},
+#'     \eqn{\|\mathbf{A}_k^+(\mathbf{A}_k\mathbf{z} - \mathbf{w}^*)\|_2},
+#'     is \eqn{\le} \code{tolerance} \eqn{\cdot s_u} and every row is met
+#'     within (\code{tolerance} \eqn{+ 30\,\epsilon}) times its terms plus
+#'     \eqn{fl_i}, the clipped anchor is returned without a solver
 #'     (\code{status$solver = "none (anchor feasible)"}).
 #'   \item \strong{Solver.} Otherwise, the program is solved by CLARABEL
 #'     (\eqn{\alpha < 1}) or OSQP (\eqn{\alpha = 1};
 #'     \code{eps_abs = eps_rel = 1e-10}, \code{max_iter = 100000} unless
-#'     given), unless \code{solver} is passed in \code{...}. The default
-#'     OSQP is retried once with CLARABEL if it fails, is inaccurate or
-#'     fails verification. Bounds that no minimizer can reach (outside
+#'     given), unless \code{solver} is passed in \code{...}. Retries: the
+#'     default OSQP with CLARABEL; CLARABEL (the default, this retry or
+#'     \code{solver = "CLARABEL"}) with
+#'     \code{static_regularization_constant = 1e-12} (default 1e-8) and the
+#'     other options passed, unless this option is given to CLARABEL; a
+#'     given SCS with its bounds scaled. A try is retried if it fails,
+#'     returns \code{"optimal_inaccurate"} or fails verification;
+#'     \code{status$retry} lists the reasons, separated by "; ". Bounds
+#'     that no minimizer can reach (outside
 #'     \eqn{\hat{\mathbf{z}}_0 \pm (2r + tol_v)},
 #'     \eqn{r = \min(f(\hat{\mathbf{z}}) / (1 - \alpha),
 #'     \sqrt{f(\hat{\mathbf{z}}) / \alpha})} for the objective value
 #'     \eqn{f(\cdot)}) are not passed to the solver, since a loose bound
 #'     (e.g. 1e12) degrades its accuracy.
-#'   \item \strong{Scales.} The program is solved in
-#'     \eqn{\mathbf{v} = \mathbf{u} / s_u} with the same minimizer, where
-#'     \eqn{s_u = \|\hat{\mathbf{z}}\|_\infty} (else
-#'     \eqn{\|\hat{\mathbf{z}}_0\|_\infty}, else 1; in \eqn{\mathbf{u}}
-#'     with \code{scale = TRUE}). The equality rows are divided by
-#'     \eqn{f = \min(\max(1, \|\mathbf{b}\|_2), \max(\|\mathbf{b}\|_2,
-#'     \||\mathbf{A}_k| |\hat{\mathbf{z}}|\|_2))} (1 if both norms are 0),
-#'     whether \eqn{f < 1} or \eqn{f > 1}, also for \eqn{\mathbf{b} = 0}.
-#'   \item \strong{Verification.} With
-#'     \eqn{tol_v = \sqrt{tolerance} \cdot s_u} and
-#'     \eqn{tol_{ve} = \sqrt{tolerance} \cdot f}, the solver output must
-#'     have a bound violation \eqn{\le tol_v},
-#'     \eqn{\|\mathbf{A}_k\mathbf{z} - \mathbf{w}^*\|_2 \le tol_{ve}}
-#'     after clipping, the same error in the units of \eqn{\mathbf{z}},
-#'     \eqn{\|\mathbf{A}_k^+(\mathbf{A}_k\mathbf{z} - \mathbf{w}^*)\|_2
-#'     \le tol_v}, and an objective not larger than that of
-#'     \eqn{\hat{\mathbf{z}}}, which is feasible.
-#'   \item \strong{Polish.} For \eqn{\alpha = 1}, a verified solver
-#'     solution is polished on its active set (an exact projection,
-#'     accepted only if the KKT sign conditions hold and the objective is
-#'     not larger than that of the solver solution). The sign conditions
-#'     are checked by a small linear program, solved by HiGHS via
-#'     \pkg{CVXR} if it is installed, else by CLARABEL.
-#'   \item \strong{Final check.} The bound, equality-row and
-#'     \eqn{\mathbf{z}}-units checks are applied to the returned
-#'     \eqn{\mathbf{z}} on every path; on failure,
-#'     \eqn{\mathbf{z} = \hat{\mathbf{z}}} is returned with a warning
-#'     stating the reason.
+#'   \item \strong{Scales.} The program is solved in the correction
+#'     \eqn{\mathbf{y} = (\mathbf{u} - \hat{\mathbf{u}}) / s_d} from the
+#'     bounded Step 1 fit \eqn{\hat{\mathbf{u}}} (\code{zhat} in
+#'     \eqn{\mathbf{u}}), which meets every row, with
+#'     \eqn{s_d = \min(\|\hat{\mathbf{u}} - \mathbf{u}_a\|_\infty, s_u)}:
+#'     each equality row is divided by its own terms at
+#'     \eqn{\hat{\mathbf{u}}} (at least \code{tolerance}
+#'     \eqn{\cdot (|\mathbf{A}_k|\boldsymbol{\sigma})_i}, at most
+#'     \eqn{s_d} times its largest coefficient), each bound is multiplied
+#'     by \eqn{s_d / v_j}, \eqn{v_j = |\hat{u}_j|} (at least
+#'     \code{tolerance} \eqn{\cdot s_u}, at most \eqn{s_d}; not for OSQP
+#'     and the first SCS try), and for \eqn{0 < \alpha < 1} the objective
+#'     is divided by \eqn{1 - \alpha + \alpha s_d}. The absolute tolerances
+#'     of the solver then apply to every row and bound in its own scale.
+#'   \item \strong{Held variables.} If a row's target \eqn{w^*_i} lies
+#'     within the rounding of its terms (plus \eqn{fl_i}) of the smallest
+#'     or largest value that the row can take over the bounds (e.g. a zero
+#'     total of cells \eqn{\ge 0}), every variable of the row must lie at
+#'     the bound that attains it, and a solver value within the bound
+#'     tolerance of that variable is set to the bound.
+#'   \item \strong{Verification.} The solver output must cross each bound
+#'     by at most \eqn{\sqrt{tolerance}} times the size of its variable,
+#'     \eqn{\max(|\hat{u}_j|, v_j)}; after clipping to the bounds, every
+#'     row must satisfy \eqn{|\mathbf{A}_k\mathbf{z} - \mathbf{w}^*|_i \le
+#'     \sqrt{tolerance}\,(|\mathbf{A}_k||\mathbf{z}| +
+#'     |\mathbf{w}^*|)_i + fl_i} (after the polishes below), the error in
+#'     the units of \eqn{\mathbf{z}},
+#'     \eqn{\|\mathbf{A}_k^+(\mathbf{A}_k\mathbf{z} - \mathbf{w}^*)\|_2},
+#'     must be \eqn{\le tol_v = \sqrt{tolerance} \cdot s_u}, and the
+#'     objective must not be larger than that of \eqn{\hat{\mathbf{z}}},
+#'     which is feasible. \eqn{\|\mathbf{A}_k\mathbf{z} - \mathbf{w}^*\|_2}
+#'     is not compared with a tolerance in the scale of the largest rows,
+#'     which does not see a small row missed by 100 %.
+#'   \item \strong{Polish (alpha = 1).} A verified solver solution is
+#'     polished on its active set: the variables within their bound
+#'     tolerance of a bound (then within the geometric mean of it and
+#'     \code{tolerance} times their size, then within the latter) are
+#'     fixed at it, and the anchor is projected exactly onto the rows on
+#'     the free set. The polished point is accepted only if every row is
+#'     met in its own terms, the KKT sign conditions hold and its objective
+#'     is not larger than that of the solver solution; the variables that
+#'     it fixed in an unmet row are released and the point is projected
+#'     again (a point so reached must meet the rows and the sign conditions
+#'     at the rounding level), at most 21 active sets per detection. If no
+#'     polished point meets every row, the one closest to the rows is kept
+#'     if it is closer than the solver solution (\code{status$polish}
+#'     \code{FALSE}). The sign conditions are checked by a small linear
+#'     program, solved by HiGHS via \pkg{CVXR} if it is installed, else by
+#'     CLARABEL.
+#'   \item \strong{Exact polish.} With a diagonal \code{Z}, a verified
+#'     solver solution (for \eqn{\alpha = 1}, after the polish above) is
+#'     replaced by the exact minimizer of the Step 2 program, found by a
+#'     primal active-set method started from it, with the tolerances of
+#'     each row, variable and optimality condition (its linear programs are
+#'     solved by HiGHS, package \pkg{highs}). It is accepted if it meets
+#'     every row in its own terms (plus \eqn{fl_i}), its error in the units
+#'     of \eqn{\mathbf{z}} is \eqn{\le tol_v} and its objective is not
+#'     larger than that of the solver solution; otherwise the solver
+#'     solution is kept with \code{status$polish} \code{FALSE}.
+#'   \item \strong{Final check.} The row and \eqn{\mathbf{z}}-units checks
+#'     are applied to the returned \eqn{\mathbf{z}} on every path (solver,
+#'     polish and feasible anchor); on failure, and after the retries if a
+#'     solver solution misses a row, \eqn{\mathbf{z} = \hat{\mathbf{z}}},
+#'     which meets every row, is returned with a warning stating the
+#'     reason.
 #' }
+#'
+#' \strong{Connected blocks.} If \eqn{r = 1} (or there are no \code{M}
+#' rows) and \code{Z} is diagonal, the connected blocks of
+#' \eqn{\mathbf{A}\mathbf{Z}} (its rows and columns joined by its exact
+#' nonzeros) are solved apart, Step 1 and Step 2 each at its own scales,
+#' when the scales of two blocks (the largest term
+#' \eqn{|b_i| + (|\mathbf{A}||\mathbf{c}|)_i} of their rows,
+#' \eqn{\mathbf{c}} the point of the bounds nearest 0) differ by more than
+#' 1e6; otherwise the model is solved whole. The cutoff
+#' \code{rcond} \eqn{\cdot\,\sigma_{\max}} is that of the whole
+#' \eqn{\mathbf{A}\mathbf{Z}} (\code{rank} adds up), so that the split
+#' changes the computation, not the estimator. An unknown in no row takes
+#' its anchor 0 clipped to its bounds, and the statuses of the blocks are
+#' combined (see \code{status} below). \strong{Supported range:} in a
+#' connected block, the rows are met to their own terms only while their
+#' scales \eqn{(|\mathbf{A}||\hat{\mathbf{z}}| + |\mathbf{b}|)_i} differ
+#' by at most 1e12; beyond it, a warning says that the small rows may be
+#' inaccurate (also when the status is \code{"optimal"} and
+#' \code{status$polish} is \code{TRUE}).
 #'
 #' To ensure cross-platform reproducibility, all CLSP implementations use a
 #' modified condition number function based on singular values, with a
 #' relative cutoff equal to \code{cond_tolerance} times the largest
 #' singular value; it does not depend on \code{rcond}.
 #'
-#' Version 3.0.0 of \pkg{rclsp} implements the methodology of version 5.0.0
+#' Version 3.1.0 of \pkg{rclsp} implements the methodology of version 5.1.0
 #' of the Python package \pkg{pyclsp}.
 #'
 #' @param problem character scalar, optional.
@@ -209,8 +322,10 @@
 #'   \eqn{\mathrm{diag}(-\mathrm{sign}(\mathbf{e}_M))},
 #'   \eqn{\mathbf{e}_M = \mathbf{b}_M - \mathbf{M}\mathbf{x}}, with the
 #'   entries \eqn{|e_i| \le} \code{tolerance}
-#'   \eqn{\cdot \max(\|\mathbf{b}\|_2, \|\mathbf{M}\mathbf{x}\|_2)} set to
-#'   zero. With \code{scale = FALSE}, \eqn{\mathbf{Q}} has entries
+#'   \eqn{\cdot (|\mathbf{b}_M| + |\mathbf{M}||\mathbf{x}|)_i}, within the
+#'   tolerance of the row's own terms, set to zero (a normwise threshold
+#'   zeroed the misfit of a small row next to large ones). With
+#'   \code{scale = FALSE}, \eqn{\mathbf{Q}} has entries
 #'   \eqn{\pm 1} in any units, so a common rescaling of \code{C}, \code{S},
 #'   \code{M} and \code{b} can change the estimate for \eqn{r > 1}; with
 #'   \code{scale = TRUE}, it does not.
@@ -236,8 +351,9 @@
 #'   Relative cutoff on the singular values of \eqn{\mathbf{A}\mathbf{Z}}
 #'   that defines \eqn{\mathbf{A}_k} (used in Step 1, for
 #'   \eqn{\mathbf{w}^*} and in Step 2):
-#'   - \code{FALSE}: \eqn{\sqrt{\max(\dim \mathbf{A}) \cdot \epsilon}}
-#'     (the default cutoff);
+#'   - \code{FALSE}: \eqn{\sqrt{\max(m, n) \cdot \epsilon}} (the default
+#'     cutoff), \eqn{m} the rows of \eqn{\mathbf{A}} that are not exactly
+#'     zero, \eqn{n} its columns;
 #'   - \code{TRUE}: \code{tolerance};
 #'   - numeric: the given cutoff, finite and in \eqn{[0, 1)};
 #'   - \code{NULL}: as \code{FALSE}.
@@ -251,8 +367,10 @@
 #'   \code{NULL}, \code{sqrt(.Machine$double.eps)}). It also scales the
 #'   rounding threshold of \eqn{\mathbf{e}_M}, the bound and KKT tolerances
 #'   of Step 1, the tie threshold of \code{\link{cv_alpha}} and the
-#'   verification tolerances of Step 2. It must be a finite positive number
-#'   (otherwise a \code{clspError}).
+#'   verification tolerances of Step 2 (in the terms of each row and the
+#'   size of each variable; \eqn{tol_v = \sqrt{tolerance} \cdot s_u} in
+#'   the solution space). It must be a finite positive number (otherwise a
+#'   \code{clspError}).
 #'
 #' @param iteration_limit integer scalar or \code{NULL},
 #'   default = \code{NULL}.
@@ -263,7 +381,11 @@
 #'
 #' @param final logical scalar or \code{NULL}, default = \code{NULL}.
 #'   If \code{TRUE}, the convex program of Step 2 is solved to refine
-#'   \code{zhat}. \code{NULL} means \code{TRUE}.
+#'   \code{zhat}: a feasible anchor is returned without a solver; otherwise
+#'   the solver solution is verified row by row, retried, its variables
+#'   that a row holds at a bound are set to it, and it is polished
+#'   (\eqn{\alpha = 1} on its active set; every \eqn{\alpha} with a
+#'   diagonal \code{Z} exactly). \code{NULL} means \code{TRUE}.
 #'
 #' @param alpha numeric scalar or \code{NULL}, default = \code{NULL}.
 #'   Regularization parameter, a single value in \eqn{[0, 1]}:
@@ -314,19 +436,25 @@
 #'   If \code{TRUE}, the columns of \eqn{\mathbf{A}\mathbf{Z}} are
 #'   equilibrated, \eqn{\mathbf{A}\mathbf{Z}\mathbf{D}} with
 #'   \eqn{\mathbf{D} = \mathrm{diag}(1/\|(\mathbf{A}\mathbf{Z})_j\|_2)}
-#'   (1 for zero columns), and Steps 1 and 2 are solved in
+#'   (1 for zero columns; the column lengths are computed without overflow
+#'   or underflow), and Steps 1 and 2 are solved in
 #'   \eqn{\mathbf{u} = \mathbf{D}^{-1}\mathbf{z}} (the minimum-norm
 #'   selection is then made in \eqn{\mathbf{u}}). Requires a diagonal (0/1)
 #'   \code{Z}. \code{NULL} means \code{FALSE}.
 #'
 #' @param ... optional.
 #'   Additional arguments passed to the \pkg{CVXR} solver of Step 2, e.g.
-#'   \code{solver = "CLARABEL"} (another \pkg{CVXR} solver, which disables
-#'   the CLARABEL retry) or solver-specific options such as
-#'   \code{eps_abs}. The options are passed to the first solver only (the
-#'   CLARABEL retry uses its defaults); for OSQP, given explicitly or by
-#'   default, \code{eps_abs = eps_rel = 1e-10} and
-#'   \code{max_iter = 100000} apply unless given.
+#'   \code{solver = "CLARABEL"} (another \pkg{CVXR} solver; the retry of
+#'   the default OSQP with CLARABEL is then not made) or solver-specific
+#'   options such as \code{eps_abs}. The options are passed to the solver
+#'   given or the default one and to its retries with the same solver
+#'   (CLARABEL with \code{static_regularization_constant = 1e-12}, SCS with
+#'   scaled bounds), not to the retry of the default OSQP with CLARABEL;
+#'   for OSQP, given explicitly or by default,
+#'   \code{eps_abs = eps_rel = 1e-10} and \code{max_iter = 100000} apply
+#'   unless given. They are stored in \code{solver_args} and reused by the
+#'   refits of \code{\link{corr}}, \code{\link{ttest}} and
+#'   \code{\link{cv_alpha}}.
 #'
 #'   \code{solver} must be \code{NULL} (the default) or one solver name, a
 #'   string in any case (e.g. \code{"clarabel"}); a vector, \code{NA} or a
@@ -352,16 +480,29 @@
 #'     \code{scale}}{The settings of the fit.}
 #'   \item{\code{cond_tolerance}}{The relative cutoff of the condition
 #'     numbers as supplied (\code{NULL} = the default), reused by the refits
-#'     of \code{corr()}.}
+#'     of \code{corr()}, \code{ttest()} and \code{cv_alpha()}.}
+#'   \item{\code{solver_args}}{The \pkg{CVXR} options of the fit
+#'     (\code{solver}, upper-cased, and the solver settings passed in
+#'     \code{...}; \code{list()} if none were given), reused by the refits
+#'     of \code{corr()}, \code{ttest()} and \code{cv_alpha()}; at an
+#'     alpha with another default solver (OSQP for alpha = 1, CLARABEL for
+#'     alpha < 1), only if \code{solver} was given. Options that the solver
+#'     of a refit rejects by their name (R's "unused argument") are dropped
+#'     there, and \code{solver} is kept.}
 #'   \item{\code{x_lb}, \code{x_ub}}{Lower and upper bounds on \code{x}
 #'     (\eqn{\mp}\code{Inf} if unbounded).}
 #'   \item{\code{zhat}, \code{zhat0}}{Step 1 estimate and the unbounded
 #'     Step 1 estimate \eqn{\mathbf{A}_k^{+}\mathbf{b}}, the anchor of
 #'     Step 2.}
 #'   \item{\code{rank}, \code{sv_discarded}}{Effective rank of
-#'     \eqn{\mathbf{A}\mathbf{Z}} (the rank of \eqn{\mathbf{A}_k}) and the
-#'     discarded singular values (of \eqn{\mathbf{A}\mathbf{Z}\mathbf{D}} if
-#'     \code{scale} is \code{TRUE}).}
+#'     \eqn{\mathbf{A}\mathbf{Z}} (the rank of \eqn{\mathbf{A}_k}; of a
+#'     model split into blocks, the sum over the blocks) and the discarded
+#'     singular values (of \eqn{\mathbf{A}\mathbf{Z}\mathbf{D}} if
+#'     \code{scale} is \code{TRUE}), padded with zeros to
+#'     \eqn{\min(m, n) -} \code{rank} values (\eqn{m \times n} the size of
+#'     \eqn{\mathbf{A}\mathbf{Z}}; empty if \code{rank} =
+#'     \eqn{\min(m, n)}, e.g. for a tall matrix of full column rank, also
+#'     with exact zero rows appended).}
 #'   \item{\code{fixed}, \code{fixed_at}}{Final working set of Step 1, i.e.
 #'     the components of \eqn{\mathbf{z}} that the active-set method (or,
 #'     after a fallback, the CVXR fallback) fixed at a bound (a logical
@@ -375,8 +516,13 @@
 #'   \item{\code{rho}, \code{residual}}{\eqn{\|\mathbf{b} -
 #'     \mathbf{w}^*\|_2}, the smallest residual of the retained system
 #'     \eqn{\mathbf{A}_k} under the bounds (\code{NULL} if \code{final} is
-#'     \code{FALSE}), and \eqn{\|\mathbf{b} - \mathbf{A}\mathbf{z}\|_2} with
-#'     the original \eqn{\mathbf{A}}.}
+#'     \code{FALSE}; an exact zero row adds \eqn{b_i^2} to
+#'     \eqn{\rho^2}), and \eqn{\|\mathbf{b} - \mathbf{A}\mathbf{z}\|_2}
+#'     with the original \eqn{\mathbf{A}}. Both norms (like
+#'     \code{eq_error}, the NRMSE, the partial \eqn{R^2} and the
+#'     sensitivity bands) are computed without overflow or underflow:
+#'     with \code{C} = \code{rbind(1, 0)} and \code{b} = (s, s),
+#'     \code{rho} = \code{residual} = |s| also at s = 1e-170 and 1e155.}
 #'   \item{\code{status}}{Named list: \code{step1} (\code{"converged"},
 #'     \code{"bvls fallback"} or \code{"not converged: <reason>"}),
 #'     \code{rho} (\code{"pinv"}, \code{"bvls"} or \code{"skipped"}),
@@ -385,14 +531,28 @@
 #'     \code{"none (anchor feasible)"}, \code{"none (no equality rows)"}
 #'     for a system without rows or columns whose anchor is not feasible,
 #'     or \code{NULL}), \code{retry}
-#'     (reason of a CLARABEL retry or \code{NULL}), \code{polish}
-#'     (\code{TRUE}, \code{FALSE}, or \code{NULL} if Step 2 is skipped),
-#'     \code{tol_v}, \code{kkt_error} (KKT violation of Step 1; without
-#'     bounds the unweighted
+#'     (reasons of the Step 2 retries, separated by \code{"; "}, or
+#'     \code{NULL}), \code{polish} (whether the Step 2 solution was
+#'     polished: on its active set for alpha = 1, by the exact polish for
+#'     every alpha with a diagonal \code{Z}; \code{TRUE}, \code{FALSE},
+#'     or \code{NULL} if Step 2 is skipped), \code{tol_v} (the
+#'     solution-space tolerance; the bounds and the rows are verified in the
+#'     size of each variable and the terms of each row instead),
+#'     \code{kkt_error} (KKT violation of Step 1, at most its componentwise
+#'     tolerance on convergence; without bounds the unweighted
 #'     \eqn{\max|\mathbf{A}_k^\top(\mathbf{A}_k\hat{\mathbf{z}}_0 -
 #'     \mathbf{b})|}), \code{scale}, \code{bound_error} and
 #'     \code{eq_error} (\eqn{\|\mathbf{A}_k\mathbf{z} - \mathbf{w}^*\|_2},
-#'     \code{NULL} if skipped).}
+#'     \code{NULL} if skipped). Of a model split into blocks, the statuses
+#'     of the blocks are combined: \code{step1} is the first one other than
+#'     \code{"converged"}, \code{final} the first fallback (else
+#'     \code{"optimal_inaccurate"} if a block has it, else
+#'     \code{"optimal"}), \code{solver} the solvers that ran, joined by
+#'     \code{", "} (else the first \code{"none (...)"}), \code{retry} the
+#'     retries joined by \code{"; "}, \code{polish} \code{TRUE} if every
+#'     block that ran a solver was polished, \code{tol_v} and
+#'     \code{kkt_error} the largest; \code{residual}, \code{bound_error}
+#'     and \code{eq_error} are those of the whole model.}
 #'   \item{\code{kappaC}, \code{kappaB}, \code{kappaA}}{Condition numbers of
 #'     the constraint rows, of \eqn{\mathbf{A}\mathbf{C}^{+}_{canon}} and of
 #'     \eqn{\mathbf{A}}.}
@@ -431,19 +591,23 @@
 #' excluding 0 on a coordinate excluded by \code{Z}; an invalid
 #' \code{alpha}, \code{rcond}, \code{tolerance}, \code{iteration_limit},
 #' \code{cond_tolerance}, \code{solver} or flag; a failed pseudoinverse. A
-#' warning is issued if the bounded Step 1 does not converge or if Step 2
-#' falls back to \code{zhat}.
+#' warning is issued if the bounded Step 1 does not converge (a cycle at a
+#' point that fails the KKT verification, \code{iteration_limit} passes or
+#' a failed KKT verification; the CVXR BVLS is then used), if the rows of a
+#' connected block of \eqn{\mathbf{A}} differ in scale by more than 1e12,
+#' or if Step 2 falls back to \code{zhat}.
 #'
 #' @section Warnings and troubleshooting:
 #' \strong{Warnings of \code{clsp()}}
 #' \itemize{
 #'   \item \strong{Bounded least-squares active set did not converge
 #'     (\emph{reason}); using CVXR BVLS.} The active-set method of the
-#'     bounded Step 1 cycled (\emph{cycle}), reached
-#'     \code{iteration_limit} passes (\emph{iteration_limit}) or its
-#'     solution failed the KKT verification (\emph{KKT error ... > tol_g =
-#'     ...}). The CVXR fallback solved the same problem, and its solution
-#'     passed the same verification; \code{status$step1} =
+#'     bounded Step 1 cycled at a point that failed the KKT verification
+#'     (\emph{cycle}), reached \code{iteration_limit} passes
+#'     (\emph{iteration_limit}) or its solution failed the KKT
+#'     verification (\emph{KKT error ..., ... times its componentwise
+#'     tolerance}). The CVXR fallback solved the same problem, and its
+#'     solution passed the same verification; \code{status$step1} =
 #'     \code{"bvls fallback"}. Usually nothing is to be done: the result is
 #'     a verified bounded least-squares solution. If it occurs often, check
 #'     the scaling of the columns (\code{scale = TRUE}, see Limitations)
@@ -460,30 +624,54 @@
 #'     \code{scale = TRUE} (or rescale the columns of \code{C}, \code{S}
 #'     and \code{M} and the bounds yourself), or discard near-null
 #'     directions with a larger \code{rcond}.
+#'   \item \strong{the rows of a connected block of A differ in scale by a
+#'     factor of ... (> 1e+12): its small rows are met only to the rounding
+#'     of its large ones, and their fit may be inaccurate.} In a connected
+#'     block of \eqn{\mathbf{A}_k}, the row scales
+#'     \eqn{(|\mathbf{A}||\hat{\mathbf{z}}| + |\mathbf{b}|)_i} differ by
+#'     more than the supported range, 1e12 (see Details, Connected blocks):
+#'     the SVD, the least-squares solves and the solvers meet the small rows
+#'     only to about eps times the large ones. The result is still
+#'     returned, also as \code{"optimal"} with \code{status$polish}
+#'     \code{TRUE}. Check the small rows of the block
+#'     (\code{b - A \%*\% z}). Measure the large and the small quantities
+#'     in units closer to each other, or model them as separate blocks (no
+#'     unknown in common), which are solved apart.
 #'   \item \strong{Step 2 failed (\emph{reason}); falling back to zhat.}
 #'     Step 2 was not accepted: the solver raised an error
 #'     (\emph{SolverError: ...}), returned a status other than
 #'     \code{"optimal"} or \code{"optimal_inaccurate"} (\emph{status ...})
 #'     or its solution failed the verification (\emph{verification failed:
-#'     ||A_k z - w*||_2 = ..., bound violation = ..., tol_v = ...};
-#'     \emph{final verification failed: ...} for the check of the returned
-#'     z). With the default solver for alpha = 1 (OSQP), this happens only
-#'     after a retry with CLARABEL. z = zhat, \code{status$final} =
-#'     \code{"fallback: <reason>"}, and \code{residual} is that of zhat.
-#'     The Step 1 estimate remains a (bounded) least-squares solution; only
-#'     the selection by alpha is lost. Try \code{scale = TRUE}, another
-#'     solver (\code{clsp(..., solver = "CLARABEL")} or \code{"SCS"}) or
-#'     solver options passed in \code{...}. Without active bounds or signed
-#'     slacks and with a diagonal \code{Z}, Step 2 does not change zhat, and
+#'     a bound is crossed by ... times its tolerance}, \emph{...
+#'     ||A_k+ (A_k z - w*)||_2 = ... > tol_v = ...}, \emph{... a row of
+#'     A_k z = w* is unmet by ... times its tolerance} for a row missed in
+#'     its own terms, e.g. a small row next to large ones, or
+#'     \emph{objective ... exceeds that of zhat}; \emph{final verification
+#'     failed: ...} for the check of the returned z). With the default
+#'     solvers or \code{solver = "CLARABEL"}, this happens only after the
+#'     retries (with CLARABEL, and with CLARABEL at
+#'     \code{static_regularization_constant = 1e-12}), with
+#'     \code{solver = "SCS"} after its retry on scaled bounds. z = zhat,
+#'     \code{status$final} = \code{"fallback: <reason>"}, and
+#'     \code{residual} is that of zhat. The Step 1 estimate remains a
+#'     (bounded) least-squares solution; only the selection by alpha is
+#'     lost. Try \code{scale = TRUE}, another solver
+#'     (\code{clsp(..., solver = "CLARABEL")} or the less accurate
+#'     first-order \code{"SCS"}) or solver options passed in \code{...};
+#'     for an unmet row, alpha = 1 (whose polish usually meets every row)
+#'     or tighter solver tolerances. Without active bounds or signed slacks
+#'     and with a diagonal \code{Z}, Step 2 does not change zhat, and
 #'     \code{final = FALSE} skips it.
 #' }
 #' CVXR's warning "Solution may be inaccurate" is not passed on: an
 #' \code{"optimal_inaccurate"} solution is accepted only if it passes the
 #' verification (\code{status$final} = \code{"optimal_inaccurate"}), and
-#' any other inaccurate status leads to the retry with CLARABEL (default
-#' OSQP, alpha = 1) or to the fallback above. With sd(\code{b}) = 0,
+#' any other inaccurate status leads to the retries or to the fallback
+#' above. With sd(\code{b}) = 0, i.e. all entries of \code{b} (of
+#' \eqn{\mathbf{b}_M} for \eqn{R^2} and the partial NRMSE) exactly equal,
 #' \code{clsp()} issues no warning: NRMSE is \code{Inf}, \eqn{R^2} is
-#' \code{NaN}, and for \code{r} > 1 the iteration stops after the second
+#' \code{NaN}, the p-values of \code{ttest()} are \code{NaN} (with a
+#' warning) and for \code{r} > 1 the iteration stops after the second
 #' iteration.
 #'
 #' \strong{Warnings of the diagnostics}
@@ -559,11 +747,23 @@
 #'     smallest residual only within the numerical range of \code{A}.
 #'     \code{kappaA} and the sensitivity bands are computed from \code{A}
 #'     itself. The default cutoff sqrt(max(dim(\code{A})) \eqn{\cdot} eps)
-#'     grows with the number of rows, so duplicating rows can discard a
-#'     direction near the cutoff: \code{C} = diag(1, 2.5e-8) with
+#'     grows with the number of rows (exact zero rows do not count), so
+#'     duplicating rows can discard a direction near the cutoff:
+#'     \code{C} = diag(1, 2.5e-8) with
 #'     \code{b} = (1, 1) gives x = (1, 4e7), but the same rows stacked
 #'     twice give (1, 0). Pass a numeric \code{rcond} to compare fits of
 #'     different sizes on the same numerical range.
+#'   \item \strong{Rows of very different scales.} Blocks of \code{A} with
+#'     no unknown in common are solved apart when their scales differ by
+#'     more than 1e6, but within a connected block the rows are met to their
+#'     own terms only while their scales
+#'     \eqn{(|\mathbf{A}||\hat{\mathbf{z}}| + |\mathbf{b}|)_i} differ by
+#'     at most 1e12 (see Details, Connected blocks). Beyond that, a warning
+#'     is issued, and small rows (e.g. totals of 1 in a table with totals of
+#'     1e14) may be inaccurate although the status is \code{"optimal"} and
+#'     \code{status$polish} is \code{TRUE}. Within the range, a variable
+#'     whose own rows differ in scale by more than about 1e5 can still stop
+#'     short of its minimizer in Step 1 (see the KKT tolerances in Details).
 #'   \item \strong{Ill-conditioning is reported, not removed.} A singular
 #'     value above the cutoff is kept, and the estimate inherits its
 #'     sensitivity: for \code{M} = diag(1, 1e-6), changing b_2 from 1e-6 to
@@ -578,7 +778,8 @@
 #'     column rank. The minimum-norm (bounded) least-squares solution is
 #'     obtained only by Step 2 with alpha = 1 and \code{Z} = I (exact up to
 #'     rounding if \code{status$polish} is \code{TRUE} or the anchor is
-#'     feasible, otherwise within the solver accuracy); other alpha select
+#'     feasible, within the supported range of row scales, otherwise within
+#'     the solver accuracy); other alpha select
 #'     by the L1/L2 distance to the unbounded anchor zhat0, not by the norm
 #'     of z. For alpha = 0, the Lasso minimizer need not be unique, and the
 #'     one returned depends on the solver (CLARABEL by default in rclsp and
@@ -628,15 +829,18 @@
 #'         x_1/100 = 0.3502, close to the Ridge estimate 0.3492.
 #'       \item The candidates between 0 and 1 of \code{cv_alpha()} are
 #'         therefore comparable only within fixed units: for a 4 x 4 AP
-#'         problem with x >= 0 and eight noisy known cells, the mean RMSE
-#'         of alpha = 0.25 (relative to the units) was 0.7648 with the
-#'         totals and cells in thousandths and in units, but 0.7492, nearly
-#'         that of alpha = 1 (0.7491), in thousands.
+#'         problem with x >= 0 and eight noisy known cells (four folds),
+#'         the mean RMSE of alpha = 0.25 (relative to the units) was 0.5406
+#'         with the totals and cells in thousandths and in units, but
+#'         0.5636, nearly that of alpha = 1 (0.5639), in thousands, and
+#'         \code{cv_alpha()} selected alpha = 0.25, 0.5 and 0, respectively.
 #'     }
 #'     Fix the units of the data before choosing alpha, or use alpha = 0 or
 #'     alpha = 1.
-#'   \item \strong{Scaling.} The tolerances are relative (to max|\code{b}|
-#'     / max|\code{A Z}|, ||A_k' b||_Inf, ||b||_2, the scale s_u of the
+#'   \item \strong{Scaling.} The tolerances are relative (to the terms of
+#'     each row and of each gradient component
+#'     \eqn{(|\mathbf{A}_k|^\top(|\mathbf{A}_k||\mathbf{z}| +
+#'     |\mathbf{b}|))_j}, the size of each unknown, the scale s_u of the
 #'     unknowns and sigma_max), but by default the columns are not scaled,
 #'     and columns of very different magnitude are hard for both steps: the
 #'     bounded Step 1 may then fall back or not converge, and Step 2 may
@@ -984,853 +1188,3 @@ clsp <- function(problem="", C=NULL, S=NULL, M=NULL, b=NULL, m=NULL, p=NULL,
                               dots))
   object
 }
-################################################################################
-# Ancillary functions
-################################################################################
-.clsp.object <- function() {
-  structure(list(
-    A                    = NULL,                       # design, [C|S;M|Q]
-    A_base               = NULL,                       # design without Q
-    spec                 = NULL,                       # fit specification
-    C_idx                = c(NA_integer_, NA_integer_),# size of the C block
-    S_idx                = c(NA_integer_, NA_integer_),# columns of the S block
-    b                    = NULL,                       # right-hand side
-    Z                    = NULL,                       # B-D subspace matrix
-    rcond                = FALSE,                      # regularization
-    tolerance            = sqrt(.Machine$double.eps),  # tolerance
-    iteration_limit      = 50L,                        # limit of iterations
-    bounds               = NULL,                       # bounds on x
-    x_lb                 = NULL,                       # lower bounds on x
-    x_ub                 = NULL,                       # upper bounds on x
-    slack_sign           = FALSE,                      # S slacks >= 0
-    scale                = FALSE,                      # column scaling
-    r                    = 0L,                         # number of iterations
-    r_max                = 1L,                         # requested iterations
-    zhat                 = NULL,                       # first-step estimate
-    zhat0                = NULL,                       # unbounded estimate
-    rank                 = NULL,                       # effective rank of A·Z
-    sv_discarded         = NULL,                       # discarded sing. values
-    fixed                = NULL,                       # fixed components of z
-    fixed_at             = NULL,                       # pass of fixing
-    final                = TRUE,                       # inclusion of Step 2
-    alpha                = NULL,                       # regularization (alpha)
-    z                    = NULL,                       # final solution
-    rho                  = NULL,                       # min. residual norm
-    residual             = NULL,                       # residual norm of z
-    status               = NULL,                       # solver statuses
-    x                    = NULL,                       # variable part of z
-    y                    = NULL,                       # slack part of z
-    kappaC               = NA_real_,                   # spectral kappa(C)
-    kappaB               = NA_real_,                   # spectral kappa(B^(r))
-    kappaA               = NA_real_,                   # spectral kappa(A^(r))
-    rmsa                 = NULL,                       # total RMSA
-    rmsa_i               = NULL,                       # list of row RMSA
-    rmsa_dkappaC         = NULL,                       # list of d kappa(C)
-    rmsa_dkappaB         = NULL,                       # list of d kappa(B)
-    rmsa_dkappaA         = NULL,                       # list of d kappa(A)
-    rmsa_dnrmse          = NULL,                       # list of d NRMSE
-    rmsa_dzhat           = NULL,                       # list of d ||zhat||_2
-    rmsa_dz              = NULL,                       # list of d ||z||_2
-    rmsa_dx              = NULL,                       # list of d ||x||_F|2
-    rmsa_failures        = 0L,                         # failed refits
-    r2_partial           = NA_real_,                   # R^2   for the M block
-    nrmse                = NA_real_,                   # NRMSE for A
-    nrmse_partial        = NA_real_,                   # NRMSE for the M block
-    nrmse_ttest          = NULL,                       # list of NRMSE
-    nrmse_ttest_key      = NULL,                       # key of nrmse_ttest
-    nrmse_ttest_failures = 0L,                         # failed refits
-    cv_alpha_result      = NULL,                       # result of cv_alpha()
-    z_lower              = NULL,                       # lower band
-    z_upper              = NULL,                       # upper band
-    x_lower              = NULL,                       # lower band
-    x_upper              = NULL,                       # upper band
-    y_lower              = NULL,                       # lower band
-    y_upper              = NULL,                       # upper band
-    seed                 = 123456789L,                 # Monte Carlo
-    distribution         = rnorm
-  ), class="clsp")
-}
-.solve.instance <- function(object, problem="", C=NULL, S=NULL, M=NULL, b=NULL,
-                            m=NULL, p=NULL, i=1L, j=1L, zero_diagonal=FALSE,
-                            r=1L, Z=NULL, rcond=NULL, tolerance=NULL,
-                            iteration_limit=NULL, final=NULL, alpha=NULL,
-                            cond_tolerance=NULL, bounds=NULL, slack_sign=NULL,
-                            scale=NULL, ...) {
-  # (rmsa), (nrmse_ttest), (cv_alpha_result) Reset previous diagnostics
-  for (key in c("rmsa", "rmsa_i", "rmsa_dkappaC", "rmsa_dkappaB",
-                "rmsa_dkappaA", "rmsa_dnrmse", "rmsa_dzhat", "rmsa_dz",
-                "rmsa_dx", "nrmse_ttest", "nrmse_ttest_key",
-                "cv_alpha_result"))
-    object[key]                 <- list(NULL)
-  object$rmsa_failures          <- 0L
-  object$nrmse_ttest_failures   <- 0L
-
-  # (controls) Scalar options, validated before any use
-  if (!(is.character(problem) && length(problem) == 1L && !is.na(problem)))
-    stop(.error("problem must be a string."))
-  flags <- list(final=final, slack_sign=slack_sign, scale=scale,
-                zero_diagonal=zero_diagonal)
-  for (name in names(flags)) {
-    v <- flags[[name]]
-    if (!(is.null(v) || (is.logical(v) && length(v) == 1L && !is.na(v)) ||
-          (is.numeric(v) && length(v) == 1L && v %in% c(0, 1))))
-      stop(.error(sprintf("%s must be NULL, TRUE or FALSE.", name)))
-  }
-  if (!is.null(cond_tolerance) &&
-      !(is.numeric(cond_tolerance) && length(cond_tolerance) == 1L &&
-        is.finite(cond_tolerance) && cond_tolerance >= 0 &&
-        cond_tolerance < 1))
-    stop(.error("cond_tolerance must be NULL or a finite number in [0, 1)."))
-  # kept for the refits of corr() (NULL: the internal cutoff)
-  object["cond_tolerance"] <- list(if (is.null(cond_tolerance)) NULL else
-                                     as.numeric(cond_tolerance))
-  solver <- list(...)$solver                           # NULL: the default
-  # one name, e.g. not c("OSQP", ...); a name that is not installed: fallback
-  if (!is.null(solver) &&
-      !(is.character(solver) && length(solver) == 1L &&
-        !is.na(solver)))
-    stop(.error(paste0("solver must be NULL or the name of a CVXR solver ",
-                       "(a string).")))
-
-  # (A), (b) Construct a conformable canonical form for the CLSP estimator
-  if (!is.null(C) || !is.null(M) || (!is.null(m) && !is.null(p))) {
-    object <- canonize.clsp(object, problem, C, S, M, NULL, b,
-                            m, p, i, j, zero_diagonal)
-  } else if (is.null(object$A_base)) {
-    stop(.error("At least one of C, M, m, or p must be provided."))
-  } else if (!is.null(b)) {                            # stored A, new b
-    b <- .as.real(b, "b")
-    if (nrow(object$A_base) != nrow(b))
-      stop(.error(sprintf(paste0("The matrix A and vector b must have the ",
-                                 "same number of rows: A has %d, but b has ",
-                                 "%d."), nrow(object$A_base), nrow(b))))
-    object$b <- b
-  }
-  object$A <- object$A_base                            # A without Q
-  m        <- object$spec$m                            # dimensions of X
-  p        <- object$spec$p
-  if (nrow(object$A) != nrow(object$b))
-    stop(.error(sprintf(paste0("The matrix A and vector b must have the same ",
-                               "number of rows: A has %d, but b has %d."),
-                        nrow(object$A), nrow(object$b))))
-  k        <- object$C_idx[1]                          # rows    of C
-  n_x      <- object$C_idx[2]                          # columns of C
-
-  # (zhat) (Iterated if r > 1) first-step estimate
-  if (!(is.numeric(r) && length(r) == 1L && is.finite(r) && r >= 1 &&
-        r == round(r)))                                # not complex, whole
-    stop(.error("Number of refinement iterations r must be \u2265 1."))
-  r        <- as.integer(r)
-  n_col    <- ncol(object$A)
-  if      (!is.null(Z))                 object$Z <- .as.double(Z, "Z")
-  else if (is.null(object$Z))           object$Z <- diag(1, nrow=n_col)
-  else    object$Z <- object$Z[seq_len(min(n_col, nrow(object$Z))),
-                               seq_len(min(n_col, ncol(object$Z))),
-                               drop=FALSE]
-  if (!(all(is.finite(object$A)) && all(is.finite(object$b)) &&
-        all(is.finite(object$Z))))
-    stop(.error("C, S, M, b and Z must be finite (no NaN or inf)."))
-  if (!is.null(rcond)) {
-    if (!((is.logical(rcond) && length(rcond) == 1L && !is.na(rcond)) ||
-          (is.numeric(rcond) && length(rcond) == 1L && is.finite(rcond) &&
-           rcond >= 0 && rcond < 1)))
-      stop(.error(paste0("rcond must be NULL, TRUE, FALSE or a finite ",
-                         "number in [0, 1).")))
-    object$rcond <- rcond
-  }
-  if (!is.null(tolerance)) {
-    if (!(is.numeric(tolerance) && length(tolerance) == 1L &&
-          is.finite(tolerance) && tolerance > 0))
-      stop(.error("tolerance must be a finite positive number."))
-    object$tolerance <- as.numeric(tolerance)
-  }
-  if (!is.null(iteration_limit)) {
-    if (!(is.numeric(iteration_limit) && length(iteration_limit) == 1L &&
-          is.finite(iteration_limit) && iteration_limit >= 1 &&
-          iteration_limit == round(iteration_limit)))
-      stop(.error("iteration_limit must be a positive whole number."))
-    # 1e300: no NA (as.integer), no limit (as in pyclsp)
-    object$iteration_limit <-
-      as.integer(min(iteration_limit, .Machine$integer.max))
-  }
-  if (!is.null(bounds))          object$bounds          <- bounds
-  if (!is.null(slack_sign))      object$slack_sign      <- isTRUE(slack_sign)
-  if (!is.null(scale))           object$scale           <- isTRUE(scale)
-  tol <- object$tolerance
-  if (nrow(object$Z) != ncol(object$Z) || nrow(object$Z) != n_col)
-    stop(.error(sprintf(paste0("Matrix Z must be symmetric, idempotent and ",
-                               "match the number of columns in A: expected ",
-                               "(%d, %d), got (%d, %d)."), n_col, n_col,
-                        nrow(object$Z), ncol(object$Z))))
-  # an absolute test (rtol = 0): the entries of a projector are at most 1
-  # in absolute value, and rtol = 1e-5 accepted, e.g. Z = 0.999995 for
-  # tolerance = 1e-12
-  if (!.allclose(object$Z, t(object$Z),           atol=tol, rtol=0) ||
-      !.allclose(object$Z %*% object$Z, object$Z, atol=tol, rtol=0))
-    stop(.error(sprintf(paste0("Matrix Z must be symmetric, idempotent and ",
-                               "match the number of columns in A: Z is ",
-                               "(%d, %d) but not symmetric and idempotent ",
-                               "(within tolerance)."), n_col, n_col)))
-  # (x_lb), (x_ub) Bounds on x and, if signed, on the S-block slacks
-  lohi        <- .bounds(object$bounds, n_x)
-  object$x_lb <- lohi$lb
-  object$x_ub <- lohi$ub
-  S_idx       <- object$S_idx
-  lb_z        <- rep(-Inf, n_col)                      # bounds on z
-  ub_z        <- rep( Inf, n_col)
-  lb_z[seq_len(n_x)] <- object$x_lb
-  ub_z[seq_len(n_x)] <- object$x_ub
-  if (isTRUE(object$slack_sign) && S_idx[2] >= S_idx[1])
-    lb_z[S_idx[1]:S_idx[2]] <- 0
-  bounded     <- any(is.finite(lb_z)) || any(is.finite(ub_z))
-  Z_diag      <- .allclose(object$Z, diag(diag(object$Z), nrow=n_col),
-                           atol=tol)
-  if (bounded && !Z_diag)
-    stop(.error("bounds require a diagonal (0/1) Z."))
-  if (bounded && any((diag(object$Z) < 0.5) & ((lb_z > 0) | (ub_z < 0))))
-    stop(.error(paste0("bounds conflict with Z: a coordinate excluded by Z ",
-                       "(Z_jj = 0) is 0, but its bounds exclude 0.")))
-  if (isTRUE(object$scale) && !Z_diag)
-    stop(.error("scale requires a diagonal (0/1) Z."))
-
-  # (zhat) Bounded least squares on A_k, iterated if r > 1
-  eps_cut      <- function(A) sqrt(max(dim(A)) * .Machine$double.eps)
-  rtol         <- function(A) if (isFALSE(object$rcond)) eps_cut(A) else
-                              if (isTRUE(object$rcond))  object$tolerance else
-                              as.numeric(object$rcond)
-  to_z         <- function(u) matrix(pmin(pmax(.in.Z(object$Z, d *
-                                                 as.numeric(u)), lb_z),
-                                          ub_z), ncol=1L)
-  object$r_max <- r
-  r_max        <- if (nrow(object$A) > k) r else 1L
-  for (n_iter in seq_len(r_max)) {
-    # save NRMSE from the previous step, construct Q and Z
-    if (n_iter > 1L) {
-      nrmse_prev <- .nrmse(object$b - object$A %*% object$zhat, object$b)
-      rows       <- (k + 1L):nrow(object$A)
-      Mx         <- (object$A[rows, seq_len(n_x), drop=FALSE] %*%
-                     object$zhat[seq_len(n_x), , drop=FALSE])
-      e          <- object$b[rows, , drop=FALSE] - Mx  # e_M = b_M - M·x
-      # rounding noise, relative to the scale of b and M·x
-      e[abs(e) <= object$tolerance *
-                  max(.norm2(object$b), .norm2(Mx))] <- 0
-      Q          <- diag(-sign(as.numeric(e)), nrow=length(e))
-      object$A   <- cbind(object$A_base[, seq_len(S_idx[2]), drop=FALSE],
-                          rbind(matrix(0, nrow=k, ncol=ncol(Q)), Q))
-      Z_delta    <- ncol(object$A) - nrow(object$Z)
-      if (Z_delta > 0L) {                              # augment Z by I
-        object$Z <- rbind(cbind(object$Z,
-                                matrix(0, nrow(object$Z), Z_delta)),
-                          cbind(matrix(0, Z_delta, ncol(object$Z)),
-                                diag(1, nrow=Z_delta)))
-        lb_z     <- c(lb_z, rep(-Inf, Z_delta))
-        ub_z     <- c(ub_z, rep( Inf, Z_delta))
-      }
-    }
-    # (optional) column scaling D = diag(d), u = D^-1·z
-    AZ                  <- object$A %*% object$Z
-    d                   <- if (isTRUE(object$scale))
-                           (function(n) 1 / ifelse(n > 0, n, 1))(
-                             sqrt(colSums(AZ^2))) else
-                           rep(1, ncol(object$A))
-    lb_u                <- lb_z / d                    # bounds on u
-    ub_u                <- ub_z / d
-    # A_k: A·Z·D with the singular values below the cutoff set to zero
-    AZd                 <- t(t(AZ) * d)
-    sv                  <- tryCatch(.svd(AZd), error=function(e)
-                             stop(.error(paste0("Pseudoinverse estimate zhat ",
-                                                "failed: SVD did not ",
-                                                "converge."))))
-    keep                <- sv$d > rtol(object$A) * max(c(sv$d, 0))
-    U_k                 <- sv$u[, keep, drop=FALSE]
-    V_k                 <- sv$v[, keep, drop=FALSE]
-    A_k                 <- if (all(keep)) AZd else
-                           (U_k * rep(sv$d[keep], each=nrow(U_k))) %*% t(V_k)
-    object$rank         <- as.integer(sum(keep))
-    object$sv_discarded <- sv$d[!keep]
-    u0                  <- matrix(.in.Z(object$Z, V_k %*% (crossprod(U_k,
-                                  object$b) / sv$d[keep])), ncol=1L)
-    object$zhat0        <- d * u0
-    # solve the bounded least-squares problem on A_k (BVLS); the bound
-    # tolerance tolerance·max|b| / max|A·Z| is in the units of z (max|b| if
-    # A is of 0/1, e.g. a table; 1 if b = 0) and converted to u (divided by
-    # d); no floor of 1, so that a table in units of 1e-9 is fitted as in
-    # units of 1
-    a_max      <- max(c(abs(object$A %*% object$Z), 0))
-    # A may carry units: C, b in 1e9 leave z as it is
-    s_z        <- max(c(abs(object$b), 0)) / (if (a_max > 0) a_max else 1)
-    if (!is.finite(s_z) || s_z <= 0) s_z <- 1
-    if (bounded) {
-      step1    <- .bvls(A_k, object$b, lb_u, ub_u, diag(object$Z) > 0.5,
-                        object$tolerance, object$iteration_limit, U_k,
-                        tol_b=object$tolerance * s_z / d)
-      u_hat    <- step1$z
-      fixed    <- step1$fixed
-      fixed_at <- step1$fixed_at
-      s_step1  <- step1$status
-      e_step1  <- step1$kkt_error
-    } else {
-      u_hat    <- u0
-      fixed    <- rep(FALSE, ncol(object$A))
-      fixed_at <- integer(ncol(object$A))
-      s_step1  <- "converged"
-      e_step1  <- max(c(abs(crossprod(A_k, A_k %*% u_hat - object$b)), 0))
-    }
-    object$zhat  <- to_z(u_hat)
-    object$nrmse <- .nrmse(object$b - object$A %*% object$zhat, object$b)
-    # break on convergence (NRMSE = Inf in both steps if sd(b) = 0)
-    object$r     <- n_iter
-    if (n_iter > 1L) {
-      if (object$nrmse == nrmse_prev ||
-          isTRUE(abs(object$nrmse - nrmse_prev) < object$tolerance) ||
-          n_iter > object$iteration_limit)
-        break
-    }
-  }
-  object$fixed    <- fixed
-  object$fixed_at <- as.integer(fixed_at)
-  if (!all(is.finite(object$zhat))) {
-    object$zhat   <- matrix(NaN, nrow=ncol(object$A), ncol=1L)
-    stop(.error("Pseudoinverse estimate zhat failed."))
-  }
-
-  # (z) Final solution (if available), or set object$z = object$zhat
-  if (!is.null(final)) object$final <- isTRUE(final)
-  object$alpha <- if (is.null(alpha)) 1 else as.numeric(alpha)
-  w            <- NULL
-  if (isTRUE(object$final)) {
-    # select the solver (s_cvx) and its arguments (kw) around zhat0
-    dots                <- list(...)                   # pass arguments
-    dots$rcond          <- NULL
-    dots$cond_tolerance <- NULL
-    s_cvx    <- if      (object$alpha == 0) "CLARABEL" # Lasso (as in pyclsp)
-                else if (object$alpha == 1) "OSQP"     # Ridge
-                else                        "CLARABEL" # Elastic Net
-    user     <- !is.null(dots$solver)
-    if (user) s_cvx <- toupper(as.character(dots$solver))
-    dots$solver <- NULL
-    kw       <- if (s_cvx == "OSQP")                   # tight OSQP
-                utils::modifyList(list(eps_abs=1e-10, eps_rel=1e-10,
-                                       max_iter=100000L), dots) else dots
-    s_all    <- c(s_cvx, if (s_cvx == "OSQP" && !user) "CLARABEL")
-    # (bounded) least-squares fitted vector (w) and its residual (rho)
-    w          <- A_k %*% u_hat                        # A_k·u0 if unbounded
-    s_rho      <- if (bounded) "bvls" else "pinv"
-    s_ok       <- c("optimal", "optimal_inaccurate")   # accepted statuses
-    object$rho <- .norm2(object$b - w)
-    # anchor: a feasible u0 has f_obj = 0, i.e. is optimal
-    n_b    <- .norm2(object$b)
-    # scale of the terms
-    f_eq   <- max(n_b, .norm2(abs(A_k) %*% abs(u_hat)))
-    f_b    <- if (f_eq > 0) min(max(1, n_b), f_eq)     # equality rows
-              else          max(1, n_b)               # (b = 0 included)
-    # scale of the unknowns u for the Step 2 tolerances and variables:
-    # ||u_hat||_inf of the bounded Step 1 fit (else ||u0||_inf, else 1), so
-    # that they follow a common rescaling of A and b (also with `scale`);
-    # not the bounds (a loose bound, e.g. 1e12, says nothing about the
-    # solution) and not u0 (huge along a small singular value)
-    s_u    <- Find(function(v) is.finite(v) && v > 0,
-                   c(max(c(abs(as.numeric(u_hat)), 0)),
-                     max(c(abs(as.numeric(u0)),    0))), nomatch=1)
-    f_val  <- function(u) {                            # Step 2 objective
-      d_u  <- as.numeric(u) - as.numeric(u0)
-      (1 - object$alpha) * sum(abs(d_u)) + object$alpha * sum(d_u^2)
-    }
-    # zhat is feasible, so z must not be worse
-    f_hat  <- f_val(pmin(pmax(as.numeric(u_hat), lb_u), ub_u))
-    f_tol  <- sqrt(object$tolerance) *
-              max(f_hat, object$tolerance * (s_u + s_u^2))
-    tol_v  <- sqrt(object$tolerance) * s_u             # bounds (units of u)
-    tol_a  <- object$tolerance       * s_u
-    # ||A_k·z - w*||_2 (units of b)
-    tol_ve <- sqrt(object$tolerance) * f_b
-    tol_ae <- object$tolerance       * f_b
-    # the same error in units of u, ||A_k^+ (A_k u - w*)||: a small sv hides a
-    # large error
-    s_k    <- sv$d[keep]
-    e_sol  <- function(u) if (length(s_k) == 0L) 0 else
-      .norm2(crossprod(U_k, A_k %*% u - w) / s_k)
-    u_c    <- matrix(pmin(pmax(as.numeric(u0), lb_u), ub_u), ncol=1L)
-    e_b    <- max(c(lb_u - as.numeric(u0), as.numeric(u0) - ub_u, 0))
-    e_w    <- max(.norm2(A_k %*% u0  - w),             # verify the clipped
-                  .norm2(A_k %*% u_c - w))             # anchor, not only u0
-    retry  <- NULL
-    kept   <- NULL                                     # verified solution
-    reason <- NULL
-    if (e_w <= tol_ae && e_b <= tol_a &&               # no solver is called
-        e_sol(u_c) <= tol_a) {
-      kept  <- list(u_c, "optimal", "none (anchor feasible)")
-      s_all <- character(0)
-    } else if (nrow(A_k) == 0L || ncol(A_k) == 0L) {
-      # no equality rows or no unknowns: the objective is separable, the clipped
-      # anchor is the exact minimizer (CVXR rejects empty shapes)
-      kept  <- list(u_c, "optimal", "none (no equality rows)")
-      s_all <- character(0)
-    }
-    # bounds that no minimizer can reach are not passed to the solver:
-    # f(u) <= f(zhat) gives |u_j - u0_j| <= r_u, and a loose bound far
-    # outside u0 +/- r_u (e.g. 1e12) degrades the solver's accuracy; the
-    # verification below checks all bounds
-    r_u    <- min(if (object$alpha < 1) f_hat / (1 - object$alpha)  else Inf,
-                  if (object$alpha > 0) sqrt(f_hat / object$alpha)  else Inf)
-    r_b    <- 2 * r_u + tol_v                          # with a margin
-    lb_s   <- ifelse(lb_u >= as.numeric(u0) - r_b, lb_u, -Inf)
-    ub_s   <- ifelse(ub_u <= as.numeric(u0) + r_b, ub_u,  Inf)
-    # solve and verify, else retry with CLARABEL or fall back to zhat
-    for (n_try in seq_along(s_all)) {
-      s_cvx  <- s_all[n_try]
-      res    <- tryCatch(.step2.solve(A_k, w, u0, lb_s, ub_s, object$alpha,
-                                      s_cvx, if (n_try == 1L) kw else list(),
-                                      f_b=f_b, s_u=s_u),
-                         error=function(e) list(error=paste0("SolverError: ",
-                           gsub("\\s+", " ", conditionMessage(e)))))
-      p_stat <- res$status
-      if (!is.null(res$error)) {
-        reason <- res$error
-      } else if (is.null(p_stat) || !(p_stat %in% s_ok) ||
-                 is.null(res$value) || !all(is.finite(res$value))) {
-        reason <- paste("status", if (is.null(p_stat)) "unknown" else p_stat)
-      } else {
-        z_fin  <- as.numeric(res$value)
-        e_b    <- max(c(lb_u - z_fin, z_fin - ub_u, 0))
-        # in the subspace of Z: an excluded u_j is free in A_k·u = w*, and
-        # s_u·(solver noise) is not 0
-        z_fin  <- matrix(.in.Z(object$Z, pmin(pmax(z_fin, lb_u),
-                                              ub_u)), ncol=1L)
-        e_w    <- .norm2(A_k %*% z_fin - w)
-        reason <- if (e_w <= tol_ve && e_b <= tol_v) NULL else
-                  sprintf(paste0("verification failed: \u2016A_k\u00b7z - ",
-                                 "w*\u2016\u2082 = %.3e (tol %.3e), bound ",
-                                 "violation = %.3e, tol_v = %.3e"),
-                          e_w, tol_ve, e_b, tol_v)
-        e_s    <- e_sol(z_fin)                         # in units of u
-        if (is.null(reason) && e_s > tol_v)
-          reason <- sprintf(paste0("verification failed: \u2016A_k\u207a",
-                                   "\u00b7(A_k\u00b7z - w*)\u2016\u2082 = ",
-                                   "%.3e > tol_v = %.3e"), e_s, tol_v)
-        f_fin  <- f_val(z_fin)                         # not worse than zhat
-        if (is.null(reason) && f_fin > f_hat + f_tol)
-          reason <- sprintf("objective %.6g exceeds that of zhat, %.6g",
-                            f_fin, f_hat)
-      }
-      if (is.null(reason)) {
-        kept   <- list(z_fin, p_stat, s_cvx)
-        if (p_stat == "optimal") break
-      }
-      if (n_try < length(s_all))                       # inaccurate or failed
-        retry  <- paste0(s_cvx, ": ", if (!is.null(reason)) reason else
-                                      paste("status", p_stat))
-    }
-    if (!is.null(kept)) {                              # last verified
-      z_fin  <- kept[[1L]]
-      s_fin  <- kept[[2L]]
-      s_cvx  <- kept[[3L]]
-      reason <- NULL
-    }
-    polish <- FALSE
-    if (is.null(reason) && length(s_all) > 0L && object$alpha == 1) {
-      pol    <- .polish(A_k, U_k, w, u0, z_fin, lb_u, ub_u, tol_a, tol_v,
-                        tol_ae, f_tol)                 # not worse than z_fin
-      z_fin  <- pol$u
-      polish <- pol$polished
-    }
-    if (is.null(reason)) {                             # common final check
-      e_b    <- max(c(lb_u - as.numeric(z_fin), as.numeric(z_fin) - ub_u, 0))
-      e_w    <- .norm2(A_k %*% z_fin - w)
-      e_s    <- e_sol(z_fin)
-      reason <- if (e_w <= tol_ve && e_b <= tol_v && e_s <= tol_v) NULL else
-                sprintf(paste0("final verification failed: \u2016A_k\u00b7z ",
-                               "- w*\u2016\u2082 = %.3e (tol %.3e), ",
-                               "\u2016A_k\u207a\u00b7(A_k\u00b7z - w*)",
-                               "\u2016\u2082 = %.3e, bound violation = ",
-                               "%.3e, tol_v = %.3e"),
-                        e_w, tol_ve, e_s, e_b, tol_v)
-    }
-    if (is.null(reason)) {
-      object$z     <- to_z(z_fin)
-      object$nrmse <- .nrmse(object$b - object$A %*% object$z, object$b)
-    } else {
-      warning(sprintf("Step 2 failed (%s); falling back to zhat", reason),
-              call.=FALSE)
-      object$z     <- object$zhat
-    }
-    status <- list(step1  = s_step1,
-                   rho    = s_rho,
-                   final  = if (is.null(reason)) s_fin else
-                            paste0("fallback: ", reason),
-                   solver = as.character(s_cvx),
-                   retry  = retry,
-                   polish = polish,
-                   tol_v  = as.numeric(tol_v))
-  } else {
-    object$z <- object$zhat
-    object["rho"] <- list(NULL)
-    status <- list(step1  = s_step1,   rho    = "skipped",
-                   final  = "skipped", solver = NULL,
-                   retry  = NULL,      polish = NULL,
-                   tol_v  = NULL)
-  }
-  object$residual       <- .norm2(object$b - object$A %*% object$z)
-  status$kkt_error      <- e_step1
-  status$scale          <- isTRUE(object$scale)
-  status$bound_error    <- max(c(lb_z - as.numeric(object$z),
-                                 as.numeric(object$z) - ub_z, 0))
-  status["eq_error"]    <- list(if (isTRUE(object$final))
-                                .norm2(A_k %*% (object$z / d) - w) else
-                                NULL)
-  object$status         <- status
-
-  # (x), (y) Variable and slack components of z
-  object$x <- .reshape(object$z[seq_len(n_x), , drop=FALSE], m, p)
-  object$y <- object$z[setdiff(seq_len(nrow(object$z)), seq_len(n_x)), ,
-                       drop=FALSE]
-
-  # (kappaC), (kappaB), (kappaA) Condition numbers
-  C_canon       <- object$A[seq_len(k), , drop=FALSE]
-  object$kappaC <- .cond(C_canon,                       "e", cond_tolerance)
-  object$kappaB <- .cond(object$A %*% .pinv(C_canon),   "e", cond_tolerance)
-  object$kappaA <- .cond(object$A,                      "e", cond_tolerance)
-
-  # (r2_partial), (nrmse_partial) M-block-based statistics
-  object$r2_partial    <- NaN                          # no M rows
-  object$nrmse_partial <- NaN
-  if (nrow(object$A) > k) {
-    rows                 <- (k + 1L):nrow(object$A)
-    M_blk                <- object$A[rows, seq_len(n_x), drop=FALSE]
-    b_M                  <- object$b[rows, , drop=FALSE]
-    residuals_M          <- b_M - M_blk %*% object$z[seq_len(n_x), ,
-                                                     drop=FALSE]
-    object$r2_partial    <- .r2(residuals_M,    b_M)
-    object$nrmse_partial <- .nrmse(residuals_M, b_M)
-  }
-
-  # (z_lower), (z_upper) Condition-weighted sensitivity band
-  b_norm         <- .norm2(object$b)
-  dz             <- if (b_norm > 0) object$kappaA *
-                                    .norm2(object$b - object$A %*% object$z) /
-                                    b_norm else
-                    Inf
-  # b = 0: unbounded, not NaN
-  dz_abs         <- if (is.finite(dz)) abs(object$z) * dz else
-                    array(Inf, dim(object$z))
-  object$z_lower <- object$z - dz_abs                  # = 0·Inf
-  object$z_upper <- object$z + dz_abs
-
-  # (x_lower), (x_upper), (y_lower), (y_upper)
-  idx_y          <- setdiff(seq_len(nrow(object$z)), seq_len(n_x))
-  object$x_lower <- .reshape(object$z_lower[seq_len(n_x), , drop=FALSE], m, p)
-  object$x_upper <- .reshape(object$z_upper[seq_len(n_x), , drop=FALSE], m, p)
-  object$y_lower <- object$z_lower[idx_y, , drop=FALSE]
-  object$y_upper <- object$z_upper[idx_y, , drop=FALSE]
-
-  object
-}
-.solve <- function(object, ..., tolerance=NULL, final=NULL, alpha=NULL,
-                   bounds=NULL, slack_sign=NULL) {
-  # process alpha
-  if (is.list(alpha) || (!is.null(alpha) && length(alpha) > 1L))
-    stop(.error(paste0("alpha must be a single value in [0, 1]; selection ",
-                       "by NRMSE was removed in 5.0.0 \u2014 use ",
-                       "cv_alpha().")))
-  if (!is.null(alpha) && !(is.numeric(alpha) && length(alpha) == 1L &&
-                           is.finite(alpha) && alpha >= 0 && alpha <= 1))
-    stop(.error(sprintf("alpha must be a single value in [0, 1], got %s.",
-                        paste(deparse(alpha), collapse=""))))
-
-  .solve.instance(object, tolerance=tolerance, final=final, alpha=alpha,
-                  bounds=bounds, slack_sign=slack_sign, ...)
-}
-.step2.solve <- function(A, w, u0, lb, ub, alpha, solver, args=list(),
-                         f_b=1, s_u=1) {
-  # min f(z - u0) s.t. A·z = w, lb <= z <= ub, solved with `solver` in
-  # v = z / s_u (of order 1); the minimizer is that of the problem in z
-  z_cvx <- CVXR::Variable(ncol(A))
-  d_cvx <- z_cvx - as.numeric(u0) / s_u                # u = D^-1·z
-  f_obj <- if      (alpha == 0) CVXR::norm1(d_cvx)     # Lasso
-           else if (alpha == 1) CVXR::sum_squares(d_cvx)
-           else    (1 - alpha) * CVXR::norm1(d_cvx) +
-                   alpha * s_u * CVXR::sum_squares(d_cvx)
-  # Elastic Net, the objective / s_u
-  i_lb  <- which(is.finite(lb))
-  i_ub  <- which(is.finite(ub))
-  A_v   <- A * s_u                                     # A·z = A_v·v
-  # rows rescaled to order 1, small and large (an inaccurate solver status in
-  # 1e6)
-  c_eq  <- (A_v / f_b) %*% z_cvx == as.numeric(w) / f_b
-  c_cvx <- c(list(c_eq),
-             if (length(i_lb)) list(z_cvx[i_lb] >= lb[i_lb] / s_u),
-             if (length(i_ub)) list(z_cvx[i_ub] <= ub[i_ub] / s_u))
-  p_cvx <- CVXR::Problem(CVXR::Minimize(f_obj), c_cvx)
-  .keep.rng(withCallingHandlers(                       # status is verified
-    do.call(CVXR::psolve, c(list(p_cvx, solver=solver),
-                            utils::modifyList(list(verbose=FALSE), args))),
-    warning=function(w) if (grepl("Solution may be inaccurate",
-                                  conditionMessage(w)))
-                          invokeRestart("muffleWarning")))
-  v     <- CVXR::value(z_cvx)
-  list(status=CVXR::status(p_cvx), value=if (is.null(v)) v else s_u * v)
-}
-.bvls <- function(A, b, lb, ub, free, tolerance, iteration_limit=50L,
-                  U=NULL, tol_b=NULL) {
-  # Solve min ||b - A·z||_2 s.t. lb <= z <= ub (bounded-variable least
-  # squares, Lawson-Hanson / Stark-Parker), verified by the KKT conditions
-  b        <- as.numeric(b)
-  n        <- ncol(A)
-  U        <- if (is.null(U)) diag(1, nrow=nrow(A)) else U
-  var      <- free & (lb < ub)                         # movable components
-  # free set
-  F        <- var & (is.infinite(lb) | is.infinite(ub) |
-                     ((lb < 0) & (ub > 0)))
-  z        <- ifelse(free, pmin(pmax(0, lb), ub), 0)
-  z        <- ifelse(var & !F, ifelse(abs(lb) <= abs(ub), lb, ub),
-                     z)                                # feasible start
-  fixed_at <- ifelse(free & !F, 1L, 0L)
-  if (is.null(tol_b))                                  # units of u, one
-    # value per column or a scalar
-    tol_b  <- tolerance * max(1, max(c(abs(b), 0)))
-  tol_b    <- rep_len(tol_b, n)
-  # scale of A'(Az - b)
-  s_g      <- if (any(b != 0)) .norm2(A) * .norm2(b) else
-              .norm2(A)^2
-  tol_g    <- tolerance * min(max(1, max(c(abs(crossprod(A, b)), 0))), s_g)
-  # column lengths and their ratio to the longest column
-  c_n      <- sqrt(colSums(A^2))
-  c_w      <- ifelse(c_n > 0, c_n / max(c(c_n, .Machine$double.xmin)), 1)
-  # gradient per unit length of column j, relative to the longest column (a
-  # short column with a small gradient can still fit b)
-  grad     <- function(z)
-    as.numeric(crossprod(A, A %*% z - b)) / c_w
-  e_kkt    <- function(z, g) max(c(ifelse(!var, 0,
-                                   ifelse(z <= lb, -g,
-                                   ifelse(z >= ub,  g, abs(g)))),
-                                   0))                 # largest violation
-  visited  <- character(0)
-  reason   <- "iteration_limit"
-  broke    <- FALSE
-  k_rel    <- NA_integer_
-  for (n_pass in seq_len(max(1L, iteration_limit))) {
-    # least-squares step on F, up to the first blocking bound
-    while (any(F)) {
-      zs     <- z
-      zs[F]  <- .pinv(crossprod(U, A[, F, drop=FALSE])) %*%
-                crossprod(U, b - A[, !F, drop=FALSE] %*% z[!F])
-      lo     <- F & (zs < lb - tol_b)
-      hi     <- F & (zs > ub + tol_b)
-      if (!any(lo | hi)) {
-        z[F] <- pmin(pmax(zs[F], lb[F]), ub[F])
-        break
-      }
-      t      <- rep(Inf, n)
-      t[lo]  <- (lb[lo] - z[lo]) / (zs[lo] - z[lo])
-      t[hi]  <- (ub[hi] - z[hi]) / (zs[hi] - z[hi])
-      t_min  <- max(0, min(t))
-      hit    <- t <= t_min + tolerance                 # blocking bounds
-      z[F]   <- pmin(pmax(z[F] + t_min * (zs[F] - z[F]), lb[F]), ub[F])
-      z[hit & lo]   <- lb[hit & lo]
-      z[hit & hi]   <- ub[hit & hi]
-      F[hit]        <- FALSE
-      fixed_at[hit] <- n_pass
-    }
-    # KKT conditions, else release the largest violation
-    g      <- grad(z)
-    kkt    <- ifelse(var & !F & (z == lb), -g,
-              ifelse(var & !F & (z == ub),  g, -Inf)) - tol_g
-    if (!any(kkt > 0)) {
-      e_z    <- e_kkt(z, g)                            # full KKT check
-      if (e_z <= tol_g)
-        return(list(z=matrix(z, ncol=1L), fixed=free & !F,
-                    fixed_at=as.integer(fixed_at), status="converged",
-                    kkt_error=e_z))
-      reason <- sprintf("KKT error %.3e > tol_g = %.3e", e_z, tol_g)
-      broke  <- TRUE
-      break
-    }
-    k_rel           <- which.max(kkt)
-    F[k_rel]        <- TRUE
-    fixed_at[k_rel] <- 0L
-    key             <- paste(c(as.integer(F), sprintf("%a", ifelse(F, 0, z))),
-                             collapse=",")
-    if (key %in% visited) {
-      reason          <- "cycle"
-      F[k_rel]        <- FALSE                         # last feasible point
-      fixed_at[k_rel] <- n_pass
-      broke           <- TRUE
-      break
-    }
-    visited         <- c(visited, key)
-  }
-  if (!broke) {
-    F[k_rel]        <- FALSE                           # last feasible point
-    fixed_at[k_rel] <- n_pass
-  }
-  e_z      <- e_kkt(z, grad(z))
-
-  # CVXR bounded least squares on the movable components, else the last
-  # feasible point (scipy's BVLS in the Python package)
-  out      <- tryCatch({
-    fb                 <- .bvls.fallback(A[, var, drop=FALSE],
-                                         b - A[, !var, drop=FALSE] %*% z[!var],
-                                         lb[var], ub[var], tolerance, U,
-                                         s_x=tol_b[var] / tolerance)
-    z_s                <- z
-    z_s[var]           <- pmin(pmax(as.numeric(fb$x), lb[var]), ub[var])
-    e_s                <- e_kkt(z_s, grad(z_s))
-    if (e_s > tol_g)
-      stop(sprintf("KKT error %.3e > tol_g = %.3e", e_s, tol_g))
-    fixed              <- free & !var
-    fixed[which(var)[fb$active != 0L]] <- TRUE
-    fixed_at[fixed & fixed_at == 0L]   <- n_pass + 1L
-    fixed_at[!fixed]   <- 0L
-    list(z=matrix(z_s, ncol=1L), fixed=fixed, fixed_at=as.integer(fixed_at),
-         status="bvls fallback", kkt_error=e_s)
-  }, error=function(e) list(error=conditionMessage(e)))
-  if (is.null(out$error)) {
-    warning(sprintf(paste0("Bounded least-squares active set did not ",
-                           "converge (%s); using CVXR BVLS"), reason),
-            call.=FALSE)
-    return(out)
-  }
-  warning(sprintf(paste0("Bounded least-squares active set did not converge ",
-                         "(%s; CVXR BVLS: %s); the last feasible estimate is ",
-                         "kept"), reason, out$error), call.=FALSE)
-  list(z=matrix(z, ncol=1L), fixed=free & !F, fixed_at=as.integer(fixed_at),
-       status=paste0("not converged: ", reason), kkt_error=e_z)
-}
-.bvls.fallback <- function(A, b, lb, ub, tolerance, U=NULL, s_x=NULL) {
-  # bounded least squares by CVXR (CLARABEL), snapped to the bounds and
-  # re-solved on the free set; returns the estimate and its active mask.
-  # The program is solved in v = x / s_x (s_x: the scale of each column,
-  # max|b| / max|A·Z| / d, 1 / d if b = 0) with the rows divided by f_r, so that
-  # CLARABEL's absolute tolerances (1e-12) apply to an order-1 problem
-  b     <- as.numeric(b)
-  U     <- if (is.null(U)) diag(1, nrow=nrow(A)) else U
-  s_x   <- if (is.null(s_x)) rep(1, ncol(A)) else rep_len(s_x, ncol(A))
-  s_x[!is.finite(s_x) | s_x <= 0] <- 1
-  if (all(abs(s_x - s_x[1]) <= 1e-12 * s_x[1]) && s_x[1] >= 1)
-    s_x <- rep(1, ncol(A))                             # as before 3.0.0
-  As    <- t(t(A) * s_x)                               # A·diag(s_x)
-  f_r   <- max(.norm2(b), .norm2(As))
-  if (!is.finite(f_r) || f_r <= 0 || (f_r >= 1 && all(s_x == 1))) f_r <- 1
-  x_cvx <- CVXR::Variable(ncol(A))
-  i_lb  <- which(is.finite(lb))
-  i_ub  <- which(is.finite(ub))
-  c_cvx <- c(if (length(i_lb)) list(x_cvx[i_lb] >= lb[i_lb] / s_x),
-             if (length(i_ub)) list(x_cvx[i_ub] <= ub[i_ub] / s_x))
-  p_cvx <- CVXR::Problem(CVXR::Minimize(CVXR::sum_squares(
-                           (As / f_r) %*% x_cvx - b / f_r)), c_cvx)
-  .keep.rng(suppressWarnings(CVXR::psolve(p_cvx, solver="CLARABEL",
-                                          verbose=FALSE, tol_gap_abs=1e-12,
-                                          tol_gap_rel=1e-12, tol_feas=1e-12,
-                                          max_iter=500L)))
-  if (!(CVXR::status(p_cvx) %in% c("optimal", "optimal_inaccurate")))
-    stop(sprintf("status %s", CVXR::status(p_cvx)))
-  x     <- pmin(pmax(s_x * as.numeric(CVXR::value(x_cvx)), lb), ub)
-  tol_x <- tolerance * pmax(s_x, max(c(abs(x[is.finite(x)]), 0)))
-  at_lb <- is.finite(lb) & (x - lb <= tol_x)
-  at_ub <- is.finite(ub) & (ub - x <= tol_x) & !at_lb
-  x[at_lb] <- lb[at_lb]
-  x[at_ub] <- ub[at_ub]
-  F     <- !(at_lb | at_ub)
-  if (any(F)) {                                        # exact free part
-    x_r    <- x
-    x_r[F] <- .lstsq(crossprod(U, A[, F, drop=FALSE]),
-                     crossprod(U, b - A[, !F, drop=FALSE] %*% x[!F]))
-    if (all(is.finite(x_r)) &&
-        all(x_r[F] >= lb[F] - tol_x) && all(x_r[F] <= ub[F] + tol_x))
-      x    <- pmin(pmax(x_r, lb), ub)
-  }
-  list(x=x, active=ifelse(is.finite(lb) & x == lb, -1L,
-                          ifelse(is.finite(ub) & x == ub, 1L, 0L)))
-}
-.in.Z <- function(Z, u) {
-  # Project u onto the subspace of Z: the coordinates with Z_jj <= 0.5 of a
-  # diagonal (0/1) Z are set to exactly 0 (the mask of Step 1), else Z·u;
-  # A·Z·(Z·u) = A·Z·u, so the fit is unchanged
-  u <- as.numeric(u)
-  if (!any(Z - diag(diag(Z), nrow=nrow(Z)) != 0))      # diagonal: a 0/1 mask
-    return(ifelse(diag(Z) > 0.5, u, 0))
-  as.numeric(Z %*% u)
-}
-.polish <- function(A, U, w, u0, u, lb, ub, tolerance, tol_set,
-                    tol_eq=tolerance, tol_f=0) {
-  # Polish a Step 2 solution u (alpha = 1): fix the components within
-  # `tol_set` (then `tolerance`) of a finite bound and project u0 onto
-  # A·u = w on the free set; keep the result if its bound violation and
-  # KKT sign violation are <= `tolerance`, ||A·u - w||_2 is <= `tol_eq`
-  # and its objective ||u - u0||_2^2 exceeds that of u by at most `tol_f`
-  u_s   <- as.numeric(u)
-  u0    <- as.numeric(u0)
-  w     <- as.numeric(w)
-  f_max <- sum((u_s - u0)^2) + tol_f                   # not worse than u
-  B     <- crossprod(U, A)                             # A in the U_k basis
-  for (tol_s in c(tol_set, tolerance)) {
-    # active set and the projection on F; a near-null direction of
-    # B[, F] (e.g. two almost equal columns) can move u_F far along it,
-    # so the objective is checked as well
-    at_lb  <- is.finite(lb) & (u_s - lb <= tol_s)
-    at_ub  <- is.finite(ub) & (ub - u_s <= tol_s) & !at_lb
-    F      <- !(at_lb | at_ub)                         # free set
-    I      <- !F & (lb < ub)                           # sign conditions
-    u_p    <- ifelse(at_lb, lb, ifelse(at_ub, ub, u_s))
-    B_F    <- B[, F, drop=FALSE]
-    sv     <- .svd(B_F)
-    k_F    <- sv$d > (max(dim(B_F)) * .Machine$double.eps *
-                      max(c(sv$d, 0)))                 # cutoff of .pinv
-    U_F    <- sv$u[, k_F, drop=FALSE]
-    V_F    <- sv$v[, k_F, drop=FALSE]
-    P_inv  <- t(t(V_F) / sv$d[k_F]) %*% t(U_F)
-    u_p[F] <- u0[F] + P_inv %*% (crossprod(U, w - A[, !F, drop=FALSE] %*%
-                                              u_p[!F]) - B_F %*% u0[F])
-    u_c    <- pmin(pmax(u_p, lb), ub)                  # verify the clipped
-    if (max(c(lb - u_p, u_p - ub, 0)) > tolerance ||
-        .norm2(A %*% u_c - w)         > tol_eq    ||
-        sum((u_c - u0)^2)             > f_max)
-      next
-    # bound multipliers mu = h - G·t >= 0 (t: free equality multipliers)
-    y      <- crossprod(P_inv, u_p[F] - u0[F])         # u_F - u0_F = P'·y
-    N      <- .null.space(t(U_F))                      # B_F'·N = 0
-    s      <- ifelse(at_lb, 1, -1)[I]
-    h      <- s * (u_p - u0 - as.numeric(crossprod(B, y)))[I]
-    G      <- s * (crossprod(B[, I, drop=FALSE], N))
-    t_lp   <- rep(0, ncol(N))
-    if (any(I) && ncol(N) > 0L && min(h) < -tolerance)
-      t_lp <- .polish.lp(G, h, t_lp)
-    if (max(c(G %*% t_lp - h, 0)) <= tolerance)
-      return(list(u=matrix(u_c, ncol=1L), polished=TRUE))
-  }
-  list(u=u, polished=FALSE)
-}
-.polish.lp <- function(G, h, t0) {
-  # min max(-mu): min s subject to G·t - s <= h, s >= 0 (HiGHS via CVXR)
-  t_cvx  <- CVXR::Variable(ncol(G))
-  s_cvx  <- CVXR::Variable(1L)
-  p_cvx  <- CVXR::Problem(CVXR::Minimize(s_cvx),
-                          list(G %*% t_cvx - s_cvx <= h, s_cvx >= 0))
-  solver <- if ("HIGHS" %in% CVXR::installed_solvers()) "HIGHS" else
-            "CLARABEL"
-  tryCatch({
-    .keep.rng(suppressWarnings(CVXR::psolve(p_cvx, solver=solver,
-                                            verbose=FALSE)))
-    if (identical(CVXR::status(p_cvx), "optimal"))
-      as.numeric(CVXR::value(t_cvx)) else t0
-  }, error=function(e) t0)
-}
-.cond <- function(x=matrix(NaN, nrow=0, ncol=0), norm="e", tolerance=NULL) {
-  x         <- as.matrix(x)
-  norm      <- substr(tolower(trimws(as.character(norm))), 1L, 1L)
-  norm      <- if (!is.na(norm) && norm != "") norm  else  "e"
-  tolerance <- if (is.null(tolerance))         1e-14 else  as.numeric(tolerance)
-
-  if (length(dim(x)) != 2L || nrow(x) == 0L || ncol(x) == 0L)
-    return(NaN)
-  s    <- svd(x, nu=0L, nv=0L)$d
-  smax <- max(s)
-  s    <- s[s > tolerance * smax]
-  if (length(s) == 0L)
-    return(NaN)
-  if (norm == "e")
-    return(as.numeric(smax / min(s)))
-  else
-    as.numeric(sqrt(sum(s^2)) * sqrt(sum((1.0 / s)^2)))
-}
-# an extra line to even the total number

@@ -49,7 +49,9 @@ NRMSE is used.}
 
 \item{simulate}{Logical, default = \code{FALSE}.
 If \code{TRUE}, performs a parametric Monte Carlo simulation by generating
-synthetic right-hand side vectors \code{b} (\code{sample_size} refits).
+synthetic right-hand side vectors \code{b} (\code{sample_size} refits,
+with the fitted settings, \code{cond_tolerance} included, and the CVXR
+solver and its options of the fit, as in \code{\link{corr}}).
 Failed refits (Step 1 not converged, Step 2 fallback) are counted and
 reported by one summary warning. If \code{FALSE} (default), executes a
 nonparametric bootstrap procedure on residuals without re-estimation.}
@@ -57,9 +59,13 @@ nonparametric bootstrap procedure on residuals without re-estimation.}
 \value{
 A named list containing test results and null distribution statistics:
 \describe{
-\item{p_one_left}{P(nrmse \eqn{\le} null mean)}
-\item{p_one_right}{P(nrmse \eqn{\ge} null mean)}
-\item{p_two_sided}{2-sided t-test p-value}
+\item{p_one_left}{Left-tail t-test p-value \eqn{P(T \le t)},
+\eqn{T \sim t(n - 1)}{T ~ t(n - 1)}, \eqn{n} = \code{sample_size},
+small if nrmse \eqn{<} null mean.}
+\item{p_one_right}{Right-tail t-test p-value \eqn{P(T \ge t)}, small
+if nrmse \eqn{>} null mean (computed from the upper tail, not as
+1 - \code{p_one_left}, which is 0 for a large t).}
+\item{p_two_sided}{Two-sided t-test p-value \eqn{2 P(T \ge |t|)}.}
 \item{nrmse}{Observed value}
 \item{mean_null}{Mean of null distribution}
 \item{std_null}{Standard deviation of null distribution}
@@ -86,7 +92,8 @@ resampling variability rather than a goodness-of-fit test. The simulation
 re-estimates the model with the fitted settings; it tests whether the
 observed NRMSE equals the mean NRMSE obtained when the right-hand side is
 pure noise. The test compares the observed value with the mean of the
-simulated values, not with their spread.
+simulated values, not with their spread; its p-values are descriptive (the
+denominator is the Monte Carlo standard error).
 }
 \examples{
 ## AP (TM) 3 x 3 with known totals and five noisy known cells, x >= 0

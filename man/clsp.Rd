@@ -91,8 +91,10 @@ Number of refinement iterations of the pseudoinverse-based estimator
 \eqn{\mathrm{diag}(-\mathrm{sign}(\mathbf{e}_M))},
 \eqn{\mathbf{e}_M = \mathbf{b}_M - \mathbf{M}\mathbf{x}}, with the
 entries \eqn{|e_i| \le} \code{tolerance}
-\eqn{\cdot \max(\|\mathbf{b}\|_2, \|\mathbf{M}\mathbf{x}\|_2)} set to
-zero. With \code{scale = FALSE}, \eqn{\mathbf{Q}} has entries
+\eqn{\cdot (|\mathbf{b}_M| + |\mathbf{M}||\mathbf{x}|)_i}, within the
+tolerance of the row's own terms, set to zero (a normwise threshold
+zeroed the misfit of a small row next to large ones). With
+\code{scale = FALSE}, \eqn{\mathbf{Q}} has entries
 \eqn{\pm 1} in any units, so a common rescaling of \code{C}, \code{S},
 \code{M} and \code{b} can change the estimate for \eqn{r > 1}; with
 \code{scale = TRUE}, it does not.
@@ -119,8 +121,9 @@ Relative cutoff on the singular values of \eqn{\mathbf{A}\mathbf{Z}}
 that defines \eqn{\mathbf{A}_k} (used in Step 1, for
 \eqn{\mathbf{w}^*} and in Step 2):
 \itemize{
-\item \code{FALSE}: \eqn{\sqrt{\max(\dim \mathbf{A}) \cdot \epsilon}}
-(the default cutoff);
+\item \code{FALSE}: \eqn{\sqrt{\max(m, n) \cdot \epsilon}} (the default
+cutoff), \eqn{m} the rows of \eqn{\mathbf{A}} that are not exactly
+zero, \eqn{n} its columns;
 \item \code{TRUE}: \code{tolerance};
 \item numeric: the given cutoff, finite and in \eqn{[0, 1)};
 \item \code{NULL}: as \code{FALSE}.
@@ -135,8 +138,10 @@ Convergence tolerance for the NRMSE change between iterations (if
 \code{NULL}, \code{sqrt(.Machine$double.eps)}). It also scales the
 rounding threshold of \eqn{\mathbf{e}_M}, the bound and KKT tolerances
 of Step 1, the tie threshold of \code{\link{cv_alpha}} and the
-verification tolerances of Step 2. It must be a finite positive number
-(otherwise a \code{clspError}).}
+verification tolerances of Step 2 (in the terms of each row and the
+size of each variable; \eqn{tol_v = \sqrt{tolerance} \cdot s_u} in
+the solution space). It must be a finite positive number (otherwise a
+\code{clspError}).}
 
 \item{iteration_limit}{integer scalar or \code{NULL},
 default = \code{NULL}.
@@ -147,7 +152,11 @@ passes in the bounded Step 1, a positive whole number (else a
 
 \item{final}{logical scalar or \code{NULL}, default = \code{NULL}.
 If \code{TRUE}, the convex program of Step 2 is solved to refine
-\code{zhat}. \code{NULL} means \code{TRUE}.}
+\code{zhat}: a feasible anchor is returned without a solver; otherwise
+the solver solution is verified row by row, retried, its variables
+that a row holds at a bound are set to it, and it is polished
+(\eqn{\alpha = 1} on its active set; every \eqn{\alpha} with a
+diagonal \code{Z} exactly). \code{NULL} means \code{TRUE}.}
 
 \item{alpha}{numeric scalar or \code{NULL}, default = \code{NULL}.
 Regularization parameter, a single value in \eqn{[0, 1]}:
@@ -202,19 +211,25 @@ means \code{FALSE}.}
 If \code{TRUE}, the columns of \eqn{\mathbf{A}\mathbf{Z}} are
 equilibrated, \eqn{\mathbf{A}\mathbf{Z}\mathbf{D}} with
 \eqn{\mathbf{D} = \mathrm{diag}(1/\|(\mathbf{A}\mathbf{Z})_j\|_2)}
-(1 for zero columns), and Steps 1 and 2 are solved in
+(1 for zero columns; the column lengths are computed without overflow
+or underflow), and Steps 1 and 2 are solved in
 \eqn{\mathbf{u} = \mathbf{D}^{-1}\mathbf{z}} (the minimum-norm
 selection is then made in \eqn{\mathbf{u}}). Requires a diagonal (0/1)
 \code{Z}. \code{NULL} means \code{FALSE}.}
 
 \item{...}{optional.
 Additional arguments passed to the \pkg{CVXR} solver of Step 2, e.g.
-\code{solver = "CLARABEL"} (another \pkg{CVXR} solver, which disables
-the CLARABEL retry) or solver-specific options such as
-\code{eps_abs}. The options are passed to the first solver only (the
-CLARABEL retry uses its defaults); for OSQP, given explicitly or by
-default, \code{eps_abs = eps_rel = 1e-10} and
-\code{max_iter = 100000} apply unless given.
+\code{solver = "CLARABEL"} (another \pkg{CVXR} solver; the retry of
+the default OSQP with CLARABEL is then not made) or solver-specific
+options such as \code{eps_abs}. The options are passed to the solver
+given or the default one and to its retries with the same solver
+(CLARABEL with \code{static_regularization_constant = 1e-12}, SCS with
+scaled bounds), not to the retry of the default OSQP with CLARABEL;
+for OSQP, given explicitly or by default,
+\code{eps_abs = eps_rel = 1e-10} and \code{max_iter = 100000} apply
+unless given. They are stored in \code{solver_args} and reused by the
+refits of \code{\link{corr}}, \code{\link{ttest}} and
+\code{\link{cv_alpha}}.
 
 \code{solver} must be \code{NULL} (the default) or one solver name, a
 string in any case (e.g. \code{"clarabel"}); a vector, \code{NA} or a
@@ -240,16 +255,29 @@ last < first) of the \code{S} block in \code{A}.}
 \code{scale}}{The settings of the fit.}
 \item{\code{cond_tolerance}}{The relative cutoff of the condition
 numbers as supplied (\code{NULL} = the default), reused by the refits
-of \code{corr()}.}
+of \code{corr()}, \code{ttest()} and \code{cv_alpha()}.}
+\item{\code{solver_args}}{The \pkg{CVXR} options of the fit
+(\code{solver}, upper-cased, and the solver settings passed in
+\code{...}; \code{list()} if none were given), reused by the refits
+of \code{corr()}, \code{ttest()} and \code{cv_alpha()}; at an
+alpha with another default solver (OSQP for alpha = 1, CLARABEL for
+alpha < 1), only if \code{solver} was given. Options that the solver
+of a refit rejects by their name (R's "unused argument") are dropped
+there, and \code{solver} is kept.}
 \item{\code{x_lb}, \code{x_ub}}{Lower and upper bounds on \code{x}
 (\eqn{\mp}\code{Inf} if unbounded).}
 \item{\code{zhat}, \code{zhat0}}{Step 1 estimate and the unbounded
 Step 1 estimate \eqn{\mathbf{A}_k^{+}\mathbf{b}}, the anchor of
 Step 2.}
 \item{\code{rank}, \code{sv_discarded}}{Effective rank of
-\eqn{\mathbf{A}\mathbf{Z}} (the rank of \eqn{\mathbf{A}_k}) and the
-discarded singular values (of \eqn{\mathbf{A}\mathbf{Z}\mathbf{D}} if
-\code{scale} is \code{TRUE}).}
+\eqn{\mathbf{A}\mathbf{Z}} (the rank of \eqn{\mathbf{A}_k}; of a
+model split into blocks, the sum over the blocks) and the discarded
+singular values (of \eqn{\mathbf{A}\mathbf{Z}\mathbf{D}} if
+\code{scale} is \code{TRUE}), padded with zeros to
+\eqn{\min(m, n) -} \code{rank} values (\eqn{m \times n} the size of
+\eqn{\mathbf{A}\mathbf{Z}}; empty if \code{rank} =
+\eqn{\min(m, n)}, e.g. for a tall matrix of full column rank, also
+with exact zero rows appended).}
 \item{\code{fixed}, \code{fixed_at}}{Final working set of Step 1, i.e.
 the components of \eqn{\mathbf{z}} that the active-set method (or,
 after a fallback, the CVXR fallback) fixed at a bound (a logical
@@ -263,8 +291,13 @@ and requested.}
 \item{\code{rho}, \code{residual}}{\eqn{\|\mathbf{b} -
     \mathbf{w}^*\|_2}, the smallest residual of the retained system
 \eqn{\mathbf{A}_k} under the bounds (\code{NULL} if \code{final} is
-\code{FALSE}), and \eqn{\|\mathbf{b} - \mathbf{A}\mathbf{z}\|_2} with
-the original \eqn{\mathbf{A}}.}
+\code{FALSE}; an exact zero row adds \eqn{b_i^2} to
+\eqn{\rho^2}), and \eqn{\|\mathbf{b} - \mathbf{A}\mathbf{z}\|_2}
+with the original \eqn{\mathbf{A}}. Both norms (like
+\code{eq_error}, the NRMSE, the partial \eqn{R^2} and the
+sensitivity bands) are computed without overflow or underflow:
+with \code{C} = \code{rbind(1, 0)} and \code{b} = (s, s),
+\code{rho} = \code{residual} = |s| also at s = 1e-170 and 1e155.}
 \item{\code{status}}{Named list: \code{step1} (\code{"converged"},
 \code{"bvls fallback"} or \code{"not converged: <reason>"}),
 \code{rho} (\code{"pinv"}, \code{"bvls"} or \code{"skipped"}),
@@ -273,14 +306,28 @@ the original \eqn{\mathbf{A}}.}
 \code{"none (anchor feasible)"}, \code{"none (no equality rows)"}
 for a system without rows or columns whose anchor is not feasible,
 or \code{NULL}), \code{retry}
-(reason of a CLARABEL retry or \code{NULL}), \code{polish}
-(\code{TRUE}, \code{FALSE}, or \code{NULL} if Step 2 is skipped),
-\code{tol_v}, \code{kkt_error} (KKT violation of Step 1; without
-bounds the unweighted
+(reasons of the Step 2 retries, separated by \code{"; "}, or
+\code{NULL}), \code{polish} (whether the Step 2 solution was
+polished: on its active set for alpha = 1, by the exact polish for
+every alpha with a diagonal \code{Z}; \code{TRUE}, \code{FALSE},
+or \code{NULL} if Step 2 is skipped), \code{tol_v} (the
+solution-space tolerance; the bounds and the rows are verified in the
+size of each variable and the terms of each row instead),
+\code{kkt_error} (KKT violation of Step 1, at most its componentwise
+tolerance on convergence; without bounds the unweighted
 \eqn{\max|\mathbf{A}_k^\top(\mathbf{A}_k\hat{\mathbf{z}}_0 -
     \mathbf{b})|}), \code{scale}, \code{bound_error} and
 \code{eq_error} (\eqn{\|\mathbf{A}_k\mathbf{z} - \mathbf{w}^*\|_2},
-\code{NULL} if skipped).}
+\code{NULL} if skipped). Of a model split into blocks, the statuses
+of the blocks are combined: \code{step1} is the first one other than
+\code{"converged"}, \code{final} the first fallback (else
+\code{"optimal_inaccurate"} if a block has it, else
+\code{"optimal"}), \code{solver} the solvers that ran, joined by
+\code{", "} (else the first \code{"none (...)"}), \code{retry} the
+retries joined by \code{"; "}, \code{polish} \code{TRUE} if every
+block that ran a solver was polished, \code{tol_v} and
+\code{kkt_error} the largest; \code{residual}, \code{bound_error}
+and \code{eq_error} are those of the whole model.}
 \item{\code{kappaC}, \code{kappaB}, \code{kappaA}}{Condition numbers of
 the constraint rows, of \eqn{\mathbf{A}\mathbf{C}^{+}_{canon}} and of
 \eqn{\mathbf{A}}.}
@@ -319,8 +366,11 @@ invalid \code{Z}; invalid \code{bounds}; \code{bounds},
 excluding 0 on a coordinate excluded by \code{Z}; an invalid
 \code{alpha}, \code{rcond}, \code{tolerance}, \code{iteration_limit},
 \code{cond_tolerance}, \code{solver} or flag; a failed pseudoinverse. A
-warning is issued if the bounded Step 1 does not converge or if Step 2
-falls back to \code{zhat}.
+warning is issued if the bounded Step 1 does not converge (a cycle at a
+point that fails the KKT verification, \code{iteration_limit} passes or
+a failed KKT verification; the CVXR BVLS is then used), if the rows of a
+connected block of \eqn{\mathbf{A}} differ in scale by more than 1e12,
+or if Step 2 falls back to \code{zhat}.
 }
 \description{
 The Convex Least Squares Programming (CLSP) estimator solves
@@ -360,6 +410,22 @@ The unbounded estimate is
 \eqn{(\mathbf{Z}\mathbf{A}^\top\mathbf{A}\mathbf{Z})^{+}
     \mathbf{Z}\mathbf{A}^\top\mathbf{b}} without squaring the condition
 number of \eqn{\mathbf{A}\mathbf{Z}}.
+\item \strong{Exact zero rows.} A row of \eqn{\mathbf{A}\mathbf{Z}}
+whose coefficients are all exactly 0 is left out of
+\eqn{\mathbf{A}_k}: with \eqn{b_i \ne 0}, it adds \eqn{b_i^2} to
+\eqn{\rho^2} and \code{residual}\eqn{^2}; it does not count in the
+default cutoff (a zero row appended to diag(1, 2.3e-8) discarded
+2.3e-8).
+\item \strong{Iterative refinement.} \code{zhat0} and the least-squares
+solutions on the free columns of the bounded Step 1 are refined once
+in the rows of \eqn{\mathbf{A}_k}: the residual of every row is solved
+again with the same pseudoinverse, and the correction is kept if no
+row's residual grows by more than its rounding,
+\eqn{10\,\epsilon\,(n_i + 1)(|\mathbf{A}_k||\mathbf{z}| +
+    |\mathbf{b}|)_i} (\eqn{n_i}: the nonzero coefficients of row
+\eqn{i}). The SVD mixes the rows at the rounding level of the
+largest ones; the correction solves each row in its own scale and
+keeps \code{zhat0} the minimum-norm solution.
 \item \strong{Bounds.} With \code{bounds} and/or \code{slack_sign},
 \code{zhat} solves \eqn{\min \|\mathbf{b} - \mathbf{A}_k\mathbf{z}\|_2}
 subject to the bounds by bounded-variable least squares (BVLS), the
@@ -368,37 +434,50 @@ Parker. From a feasible start, least-squares steps on the free
 columns (expressed in the orthonormal basis \eqn{\mathbf{U}_k} of the
 range of \eqn{\mathbf{A}_k}) are taken up to the first blocking
 bound, and the fixed variable with the largest violation of the KKT
-conditions is released until none is left.
+conditions above the rounding level of its gradient is released
+until none is left.
 \item \strong{KKT check.} The gradient of column \eqn{j} is weighted by
 its length relative to the longest column,
 \eqn{g_j = \mathbf{a}_j^\top(\mathbf{A}_k\mathbf{z} - \mathbf{b}) /
     w_j}, \eqn{w_j = \|\mathbf{a}_j\|_2 / \max_k \|\mathbf{a}_k\|_2}, so
 that a short column with a small gradient that can still fit
-\eqn{\mathbf{b}} is not overlooked. The result is verified by the
-full KKT conditions with \eqn{tol_g =} \code{tolerance}
-\eqn{\cdot \min(\max(1, \|\mathbf{A}_k^\top\mathbf{b}\|_\infty),
-    \|\mathbf{A}_k\|_F \|\mathbf{b}\|_2)}
-(\eqn{\|\mathbf{A}_k\|_F^2} for \eqn{\mathbf{b} = 0}), so that
-rescaling \code{C} and \code{b} by a common factor does not change
-the estimate.
-\item \strong{Bound tolerance.} It is \code{tolerance}
-\eqn{\cdot \max|\mathbf{b}| / \max|\mathbf{A}\mathbf{Z}|}
-(\eqn{\max|\mathbf{b}|} if \eqn{\mathbf{A}\mathbf{Z} = 0},
-\code{tolerance} if \eqn{\mathbf{b} = 0}) in the units of
-\eqn{\mathbf{z}} (divided by \eqn{d_j} with \code{scale = TRUE}).
-\item \strong{Fallback.} A cycle, \code{iteration_limit} passes or a
-failed verification switch, with a warning, to a bounded
-least-squares fallback solved by \pkg{CVXR} (CLARABEL), whose
-solution is verified in the same way (the Python package uses
-\code{scipy.optimize.lsq_linear(method = "bvls")} here). If the
-fallback fails too, the last feasible point is kept with a warning.
+\eqn{\mathbf{b}} is not overlooked. A fixed variable is released if
+its violation exceeds \eqn{f_j = (|\mathbf{A}_k|^\top\mathbf{e})_j /
+    w_j}, the rounding level of \eqn{g_j} made up of the rounding levels
+\eqn{e_i} of its own rows, and the result is verified by the full
+KKT conditions of every variable within its own tolerance
+\eqn{tol_j = \max(}\code{tolerance}
+\eqn{\cdot (|\mathbf{A}_k|^\top(|\mathbf{A}_k||\mathbf{z}| +
+    |\mathbf{b}|))_j / w_j, f_j)}, so that a small variable next to
+large ones is checked in its own scale and rescaling \code{C} and
+\code{b} by a common factor does not change the estimate. A repeated
+active set (a cycle) whose point passes this verification ends with
+\code{"converged"}.
+\item \strong{Bound tolerance.} One per variable: \code{tolerance}
+times the size of \eqn{z_j} in its smallest row,
+\eqn{\min_i (|\mathbf{A}_k||\mathbf{z}| + |\mathbf{b}|)_i /
+    |a_{ij}|} (in \eqn{\mathbf{u}} with \code{scale = TRUE}), at least
+the rounding level of its rows. A least-squares step beyond a bound
+by more than this tolerance is interpolated to the first blocking
+bound; within it, the step is clipped, and a variable whose clipping
+changes a row of \eqn{\mathbf{A}_k\mathbf{z}} by more than its
+rounding level is fixed at the bound and the free problem is solved
+again.
+\item \strong{Fallback.} A cycle at a point that fails the
+verification, \code{iteration_limit} passes or a failed verification
+switch, with a warning, to a bounded least-squares fallback solved by
+\pkg{CVXR} (CLARABEL), whose solution is verified in the same way
+(the Python package uses
+\code{scipy.optimize.lsq_linear(method = "bvls", tol = 1e-15)} here).
+If the fallback fails too, the last feasible point is kept with a
+warning.
 \item \strong{Refinement.} If \eqn{r > 1} and the problem has model
 rows, Step 1 is repeated with
 \eqn{\mathbf{Q} = \mathrm{diag}(-\mathrm{sign}(\mathbf{e}_M))},
 \eqn{\mathbf{e}_M = \mathbf{b}_M - \mathbf{M}\mathbf{x}}, whose
 entries with \eqn{|e_i| \le} \code{tolerance}
-\eqn{\cdot \max(\|\mathbf{b}\|_2, \|\mathbf{M}\mathbf{x}\|_2)} are
-set to zero.
+\eqn{\cdot (|\mathbf{b}_M| + |\mathbf{M}||\mathbf{x}|)_i}, within the
+tolerance of the row's own terms, are set to zero.
 }
 
 \strong{Step 2.} If \code{final} is \code{TRUE}, \eqn{\mathbf{z}}
@@ -413,63 +492,147 @@ least-squares solution.
 \item \strong{rho and residual.}
 \eqn{\rho = \|\mathbf{b} - \mathbf{w}^*\|_2} (\code{rho}) is the
 smallest residual of the retained system \eqn{\mathbf{A}_k} under
-the bounds; \code{residual} is that of the returned \eqn{\mathbf{z}}
-on the original \eqn{\mathbf{A}}. They agree up to solver accuracy
-unless singular values were discarded. \eqn{\rho = 0} is
-feasibility within the numerical rank, not exactness.
-\item \strong{Feasible anchor.} If the anchor \code{zhat0} and its
-version clipped to the bounds satisfy the constraints within
-\code{tolerance} \eqn{\cdot s_u} (bounds and the error in the units
-of \eqn{\mathbf{z}}) and \code{tolerance} \eqn{\cdot f} (equality
-rows), the clipped anchor is returned without a solver
+the bounds (with the exact zero rows of \eqn{\mathbf{A}\mathbf{Z}},
+\eqn{w^*_i = 0}); \code{residual} is that of the returned
+\eqn{\mathbf{z}} on the original \eqn{\mathbf{A}}. They agree up to
+solver accuracy unless singular values were discarded.
+\eqn{\rho = 0} is feasibility within the numerical rank, not
+exactness.
+\item \strong{Componentwise tolerances.} Every tolerance of a row or a
+variable is in its own terms: a row is held to
+\eqn{(|\mathbf{A}_k||\mathbf{z}| + |\mathbf{w}^*|)_i} plus its floor
+\eqn{fl_i = 10\,\epsilon\,(|\mathbf{A}_k|\boldsymbol{\sigma})_i},
+the rounding of its unknowns (\eqn{\sigma_j}: the size of \eqn{z_j}
+in its largest row,
+\eqn{\max_i (|\mathbf{A}_k||\hat{\mathbf{z}}| + |\mathbf{w}^*|)_i /
+    |a_{ij}|} over the coefficients above \eqn{\sqrt{\epsilon}} of the
+largest of column \eqn{j}), plus
+\eqn{30\,\epsilon\,(|\mathbf{U}_k|\boldsymbol{\Sigma}_k
+    |\mathbf{V}_k|^\top|\mathbf{z}|)_i} if singular values were
+discarded; a bound is held to the size of its own variable. Two
+normwise checks, which can only reject a point, use
+\eqn{s_u = \|\hat{\mathbf{z}}\|_\infty} (else
+\eqn{\|\hat{\mathbf{z}}_0\|_\infty}, else 1; in \eqn{\mathbf{u}}
+with \code{scale = TRUE}): the error in the units of
+\eqn{\mathbf{z}} and the objective.
+\item \strong{Feasible anchor.} If every component of the anchor
+\code{zhat0} lies within \code{tolerance} times its own size of its
+bounds (plus the rounding of \code{zhat0}), the error of the clipped
+anchor in the units of \eqn{\mathbf{z}},
+\eqn{\|\mathbf{A}_k^+(\mathbf{A}_k\mathbf{z} - \mathbf{w}^*)\|_2},
+is \eqn{\le} \code{tolerance} \eqn{\cdot s_u} and every row is met
+within (\code{tolerance} \eqn{+ 30\,\epsilon}) times its terms plus
+\eqn{fl_i}, the clipped anchor is returned without a solver
 (\code{status$solver = "none (anchor feasible)"}).
 \item \strong{Solver.} Otherwise, the program is solved by CLARABEL
 (\eqn{\alpha < 1}) or OSQP (\eqn{\alpha = 1};
 \code{eps_abs = eps_rel = 1e-10}, \code{max_iter = 100000} unless
-given), unless \code{solver} is passed in \code{...}. The default
-OSQP is retried once with CLARABEL if it fails, is inaccurate or
-fails verification. Bounds that no minimizer can reach (outside
+given), unless \code{solver} is passed in \code{...}. Retries: the
+default OSQP with CLARABEL; CLARABEL (the default, this retry or
+\code{solver = "CLARABEL"}) with
+\code{static_regularization_constant = 1e-12} (default 1e-8) and the
+other options passed, unless this option is given to CLARABEL; a
+given SCS with its bounds scaled. A try is retried if it fails,
+returns \code{"optimal_inaccurate"} or fails verification;
+\code{status$retry} lists the reasons, separated by "; ". Bounds
+that no minimizer can reach (outside
 \eqn{\hat{\mathbf{z}}_0 \pm (2r + tol_v)},
 \eqn{r = \min(f(\hat{\mathbf{z}}) / (1 - \alpha),
     \sqrt{f(\hat{\mathbf{z}}) / \alpha})} for the objective value
 \eqn{f(\cdot)}) are not passed to the solver, since a loose bound
 (e.g. 1e12) degrades its accuracy.
-\item \strong{Scales.} The program is solved in
-\eqn{\mathbf{v} = \mathbf{u} / s_u} with the same minimizer, where
-\eqn{s_u = \|\hat{\mathbf{z}}\|_\infty} (else
-\eqn{\|\hat{\mathbf{z}}_0\|_\infty}, else 1; in \eqn{\mathbf{u}}
-with \code{scale = TRUE}). The equality rows are divided by
-\eqn{f = \min(\max(1, \|\mathbf{b}\|_2), \max(\|\mathbf{b}\|_2,
-    \||\mathbf{A}_k| |\hat{\mathbf{z}}|\|_2))} (1 if both norms are 0),
-whether \eqn{f < 1} or \eqn{f > 1}, also for \eqn{\mathbf{b} = 0}.
-\item \strong{Verification.} With
-\eqn{tol_v = \sqrt{tolerance} \cdot s_u} and
-\eqn{tol_{ve} = \sqrt{tolerance} \cdot f}, the solver output must
-have a bound violation \eqn{\le tol_v},
-\eqn{\|\mathbf{A}_k\mathbf{z} - \mathbf{w}^*\|_2 \le tol_{ve}}
-after clipping, the same error in the units of \eqn{\mathbf{z}},
-\eqn{\|\mathbf{A}_k^+(\mathbf{A}_k\mathbf{z} - \mathbf{w}^*)\|_2
-    \le tol_v}, and an objective not larger than that of
-\eqn{\hat{\mathbf{z}}}, which is feasible.
-\item \strong{Polish.} For \eqn{\alpha = 1}, a verified solver
-solution is polished on its active set (an exact projection,
-accepted only if the KKT sign conditions hold and the objective is
-not larger than that of the solver solution). The sign conditions
-are checked by a small linear program, solved by HiGHS via
-\pkg{CVXR} if it is installed, else by CLARABEL.
-\item \strong{Final check.} The bound, equality-row and
-\eqn{\mathbf{z}}-units checks are applied to the returned
-\eqn{\mathbf{z}} on every path; on failure,
-\eqn{\mathbf{z} = \hat{\mathbf{z}}} is returned with a warning
-stating the reason.
+\item \strong{Scales.} The program is solved in the correction
+\eqn{\mathbf{y} = (\mathbf{u} - \hat{\mathbf{u}}) / s_d} from the
+bounded Step 1 fit \eqn{\hat{\mathbf{u}}} (\code{zhat} in
+\eqn{\mathbf{u}}), which meets every row, with
+\eqn{s_d = \min(\|\hat{\mathbf{u}} - \mathbf{u}_a\|_\infty, s_u)}:
+each equality row is divided by its own terms at
+\eqn{\hat{\mathbf{u}}} (at least \code{tolerance}
+\eqn{\cdot (|\mathbf{A}_k|\boldsymbol{\sigma})_i}, at most
+\eqn{s_d} times its largest coefficient), each bound is multiplied
+by \eqn{s_d / v_j}, \eqn{v_j = |\hat{u}_j|} (at least
+\code{tolerance} \eqn{\cdot s_u}, at most \eqn{s_d}; not for OSQP
+and the first SCS try), and for \eqn{0 < \alpha < 1} the objective
+is divided by \eqn{1 - \alpha + \alpha s_d}. The absolute tolerances
+of the solver then apply to every row and bound in its own scale.
+\item \strong{Held variables.} If a row's target \eqn{w^*_i} lies
+within the rounding of its terms (plus \eqn{fl_i}) of the smallest
+or largest value that the row can take over the bounds (e.g. a zero
+total of cells \eqn{\ge 0}), every variable of the row must lie at
+the bound that attains it, and a solver value within the bound
+tolerance of that variable is set to the bound.
+\item \strong{Verification.} The solver output must cross each bound
+by at most \eqn{\sqrt{tolerance}} times the size of its variable,
+\eqn{\max(|\hat{u}_j|, v_j)}; after clipping to the bounds, every
+row must satisfy \eqn{|\mathbf{A}_k\mathbf{z} - \mathbf{w}^*|_i \le
+    \sqrt{tolerance}\,(|\mathbf{A}_k||\mathbf{z}| +
+    |\mathbf{w}^*|)_i + fl_i} (after the polishes below), the error in
+the units of \eqn{\mathbf{z}},
+\eqn{\|\mathbf{A}_k^+(\mathbf{A}_k\mathbf{z} - \mathbf{w}^*)\|_2},
+must be \eqn{\le tol_v = \sqrt{tolerance} \cdot s_u}, and the
+objective must not be larger than that of \eqn{\hat{\mathbf{z}}},
+which is feasible. \eqn{\|\mathbf{A}_k\mathbf{z} - \mathbf{w}^*\|_2}
+is not compared with a tolerance in the scale of the largest rows,
+which does not see a small row missed by 100 \%.
+\item \strong{Polish (alpha = 1).} A verified solver solution is
+polished on its active set: the variables within their bound
+tolerance of a bound (then within the geometric mean of it and
+\code{tolerance} times their size, then within the latter) are
+fixed at it, and the anchor is projected exactly onto the rows on
+the free set. The polished point is accepted only if every row is
+met in its own terms, the KKT sign conditions hold and its objective
+is not larger than that of the solver solution; the variables that
+it fixed in an unmet row are released and the point is projected
+again (a point so reached must meet the rows and the sign conditions
+at the rounding level), at most 21 active sets per detection. If no
+polished point meets every row, the one closest to the rows is kept
+if it is closer than the solver solution (\code{status$polish}
+\code{FALSE}). The sign conditions are checked by a small linear
+program, solved by HiGHS via \pkg{CVXR} if it is installed, else by
+CLARABEL.
+\item \strong{Exact polish.} With a diagonal \code{Z}, a verified
+solver solution (for \eqn{\alpha = 1}, after the polish above) is
+replaced by the exact minimizer of the Step 2 program, found by a
+primal active-set method started from it, with the tolerances of
+each row, variable and optimality condition (its linear programs are
+solved by HiGHS, package \pkg{highs}). It is accepted if it meets
+every row in its own terms (plus \eqn{fl_i}), its error in the units
+of \eqn{\mathbf{z}} is \eqn{\le tol_v} and its objective is not
+larger than that of the solver solution; otherwise the solver
+solution is kept with \code{status$polish} \code{FALSE}.
+\item \strong{Final check.} The row and \eqn{\mathbf{z}}-units checks
+are applied to the returned \eqn{\mathbf{z}} on every path (solver,
+polish and feasible anchor); on failure, and after the retries if a
+solver solution misses a row, \eqn{\mathbf{z} = \hat{\mathbf{z}}},
+which meets every row, is returned with a warning stating the
+reason.
 }
+
+\strong{Connected blocks.} If \eqn{r = 1} (or there are no \code{M}
+rows) and \code{Z} is diagonal, the connected blocks of
+\eqn{\mathbf{A}\mathbf{Z}} (its rows and columns joined by its exact
+nonzeros) are solved apart, Step 1 and Step 2 each at its own scales,
+when the scales of two blocks (the largest term
+\eqn{|b_i| + (|\mathbf{A}||\mathbf{c}|)_i} of their rows,
+\eqn{\mathbf{c}} the point of the bounds nearest 0) differ by more than
+1e6; otherwise the model is solved whole. The cutoff
+\code{rcond} \eqn{\cdot\,\sigma_{\max}} is that of the whole
+\eqn{\mathbf{A}\mathbf{Z}} (\code{rank} adds up), so that the split
+changes the computation, not the estimator. An unknown in no row takes
+its anchor 0 clipped to its bounds, and the statuses of the blocks are
+combined (see \code{status} below). \strong{Supported range:} in a
+connected block, the rows are met to their own terms only while their
+scales \eqn{(|\mathbf{A}||\hat{\mathbf{z}}| + |\mathbf{b}|)_i} differ
+by at most 1e12; beyond it, a warning says that the small rows may be
+inaccurate (also when the status is \code{"optimal"} and
+\code{status$polish} is \code{TRUE}).
 
 To ensure cross-platform reproducibility, all CLSP implementations use a
 modified condition number function based on singular values, with a
 relative cutoff equal to \code{cond_tolerance} times the largest
 singular value; it does not depend on \code{rcond}.
 
-Version 3.0.0 of \pkg{rclsp} implements the methodology of version 5.0.0
+Version 3.1.0 of \pkg{rclsp} implements the methodology of version 5.1.0
 of the Python package \pkg{pyclsp}.
 }
 \section{Warnings and troubleshooting}{
@@ -478,11 +641,12 @@ of the Python package \pkg{pyclsp}.
 \itemize{
 \item \strong{Bounded least-squares active set did not converge
 (\emph{reason}); using CVXR BVLS.} The active-set method of the
-bounded Step 1 cycled (\emph{cycle}), reached
-\code{iteration_limit} passes (\emph{iteration_limit}) or its
-solution failed the KKT verification (\emph{KKT error ... > tol_g =
-...}). The CVXR fallback solved the same problem, and its solution
-passed the same verification; \code{status$step1} =
+bounded Step 1 cycled at a point that failed the KKT verification
+(\emph{cycle}), reached \code{iteration_limit} passes
+(\emph{iteration_limit}) or its solution failed the KKT
+verification (\emph{KKT error ..., ... times its componentwise
+tolerance}). The CVXR fallback solved the same problem, and its
+solution passed the same verification; \code{status$step1} =
 \code{"bvls fallback"}. Usually nothing is to be done: the result is
 a verified bounded least-squares solution. If it occurs often, check
 the scaling of the columns (\code{scale = TRUE}, see Limitations)
@@ -499,30 +663,54 @@ least-squares solution. Equilibrate the columns with
 \code{scale = TRUE} (or rescale the columns of \code{C}, \code{S}
 and \code{M} and the bounds yourself), or discard near-null
 directions with a larger \code{rcond}.
+\item \strong{the rows of a connected block of A differ in scale by a
+factor of ... (> 1e+12): its small rows are met only to the rounding
+of its large ones, and their fit may be inaccurate.} In a connected
+block of \eqn{\mathbf{A}_k}, the row scales
+\eqn{(|\mathbf{A}||\hat{\mathbf{z}}| + |\mathbf{b}|)_i} differ by
+more than the supported range, 1e12 (see Details, Connected blocks):
+the SVD, the least-squares solves and the solvers meet the small rows
+only to about eps times the large ones. The result is still
+returned, also as \code{"optimal"} with \code{status$polish}
+\code{TRUE}. Check the small rows of the block
+(\code{b - A \%*\% z}). Measure the large and the small quantities
+in units closer to each other, or model them as separate blocks (no
+unknown in common), which are solved apart.
 \item \strong{Step 2 failed (\emph{reason}); falling back to zhat.}
 Step 2 was not accepted: the solver raised an error
 (\emph{SolverError: ...}), returned a status other than
 \code{"optimal"} or \code{"optimal_inaccurate"} (\emph{status ...})
 or its solution failed the verification (\emph{verification failed:
-||A_k z - w*||_2 = ..., bound violation = ..., tol_v = ...};
-\emph{final verification failed: ...} for the check of the returned
-z). With the default solver for alpha = 1 (OSQP), this happens only
-after a retry with CLARABEL. z = zhat, \code{status$final} =
-\code{"fallback: <reason>"}, and \code{residual} is that of zhat.
-The Step 1 estimate remains a (bounded) least-squares solution; only
-the selection by alpha is lost. Try \code{scale = TRUE}, another
-solver (\code{clsp(..., solver = "CLARABEL")} or \code{"SCS"}) or
-solver options passed in \code{...}. Without active bounds or signed
-slacks and with a diagonal \code{Z}, Step 2 does not change zhat, and
+a bound is crossed by ... times its tolerance}, \emph{...
+||A_k+ (A_k z - w*)||_2 = ... > tol_v = ...}, \emph{... a row of
+A_k z = w* is unmet by ... times its tolerance} for a row missed in
+its own terms, e.g. a small row next to large ones, or
+\emph{objective ... exceeds that of zhat}; \emph{final verification
+failed: ...} for the check of the returned z). With the default
+solvers or \code{solver = "CLARABEL"}, this happens only after the
+retries (with CLARABEL, and with CLARABEL at
+\code{static_regularization_constant = 1e-12}), with
+\code{solver = "SCS"} after its retry on scaled bounds. z = zhat,
+\code{status$final} = \code{"fallback: <reason>"}, and
+\code{residual} is that of zhat. The Step 1 estimate remains a
+(bounded) least-squares solution; only the selection by alpha is
+lost. Try \code{scale = TRUE}, another solver
+(\code{clsp(..., solver = "CLARABEL")} or the less accurate
+first-order \code{"SCS"}) or solver options passed in \code{...};
+for an unmet row, alpha = 1 (whose polish usually meets every row)
+or tighter solver tolerances. Without active bounds or signed slacks
+and with a diagonal \code{Z}, Step 2 does not change zhat, and
 \code{final = FALSE} skips it.
 }
 CVXR's warning "Solution may be inaccurate" is not passed on: an
 \code{"optimal_inaccurate"} solution is accepted only if it passes the
 verification (\code{status$final} = \code{"optimal_inaccurate"}), and
-any other inaccurate status leads to the retry with CLARABEL (default
-OSQP, alpha = 1) or to the fallback above. With sd(\code{b}) = 0,
+any other inaccurate status leads to the retries or to the fallback
+above. With sd(\code{b}) = 0, i.e. all entries of \code{b} (of
+\eqn{\mathbf{b}_M} for \eqn{R^2} and the partial NRMSE) exactly equal,
 \code{clsp()} issues no warning: NRMSE is \code{Inf}, \eqn{R^2} is
-\code{NaN}, and for \code{r} > 1 the iteration stops after the second
+\code{NaN}, the p-values of \code{ttest()} are \code{NaN} (with a
+warning) and for \code{r} > 1 the iteration stops after the second
 iteration.
 
 \strong{Warnings of the diagnostics}
@@ -600,11 +788,23 @@ even if the full system has an exact solution, and rho is the
 smallest residual only within the numerical range of \code{A}.
 \code{kappaA} and the sensitivity bands are computed from \code{A}
 itself. The default cutoff sqrt(max(dim(\code{A})) \eqn{\cdot} eps)
-grows with the number of rows, so duplicating rows can discard a
-direction near the cutoff: \code{C} = diag(1, 2.5e-8) with
+grows with the number of rows (exact zero rows do not count), so
+duplicating rows can discard a direction near the cutoff:
+\code{C} = diag(1, 2.5e-8) with
 \code{b} = (1, 1) gives x = (1, 4e7), but the same rows stacked
 twice give (1, 0). Pass a numeric \code{rcond} to compare fits of
 different sizes on the same numerical range.
+\item \strong{Rows of very different scales.} Blocks of \code{A} with
+no unknown in common are solved apart when their scales differ by
+more than 1e6, but within a connected block the rows are met to their
+own terms only while their scales
+\eqn{(|\mathbf{A}||\hat{\mathbf{z}}| + |\mathbf{b}|)_i} differ by
+at most 1e12 (see Details, Connected blocks). Beyond that, a warning
+is issued, and small rows (e.g. totals of 1 in a table with totals of
+1e14) may be inaccurate although the status is \code{"optimal"} and
+\code{status$polish} is \code{TRUE}. Within the range, a variable
+whose own rows differ in scale by more than about 1e5 can still stop
+short of its minimizer in Step 1 (see the KKT tolerances in Details).
 \item \strong{Ill-conditioning is reported, not removed.} A singular
 value above the cutoff is kept, and the estimate inherits its
 sensitivity: for \code{M} = diag(1, 1e-6), changing b_2 from 1e-6 to
@@ -619,7 +819,8 @@ unique, but zhat itself is unique only if the free columns have full
 column rank. The minimum-norm (bounded) least-squares solution is
 obtained only by Step 2 with alpha = 1 and \code{Z} = I (exact up to
 rounding if \code{status$polish} is \code{TRUE} or the anchor is
-feasible, otherwise within the solver accuracy); other alpha select
+feasible, within the supported range of row scales, otherwise within
+the solver accuracy); other alpha select
 by the L1/L2 distance to the unbounded anchor zhat0, not by the norm
 of z. For alpha = 0, the Lasso minimizer need not be unique, and the
 one returned depends on the solver (CLARABEL by default in rclsp and
@@ -669,15 +870,18 @@ multiplied by 100 (x in a unit 100 times smaller),
 x_1/100 = 0.3502, close to the Ridge estimate 0.3492.
 \item The candidates between 0 and 1 of \code{cv_alpha()} are
 therefore comparable only within fixed units: for a 4 x 4 AP
-problem with x >= 0 and eight noisy known cells, the mean RMSE
-of alpha = 0.25 (relative to the units) was 0.7648 with the
-totals and cells in thousandths and in units, but 0.7492, nearly
-that of alpha = 1 (0.7491), in thousands.
+problem with x >= 0 and eight noisy known cells (four folds),
+the mean RMSE of alpha = 0.25 (relative to the units) was 0.5406
+with the totals and cells in thousandths and in units, but
+0.5636, nearly that of alpha = 1 (0.5639), in thousands, and
+\code{cv_alpha()} selected alpha = 0.25, 0.5 and 0, respectively.
 }
 Fix the units of the data before choosing alpha, or use alpha = 0 or
 alpha = 1.
-\item \strong{Scaling.} The tolerances are relative (to max|\code{b}|
-/ max|\code{A Z}|, ||A_k' b||_Inf, ||b||_2, the scale s_u of the
+\item \strong{Scaling.} The tolerances are relative (to the terms of
+each row and of each gradient component
+\eqn{(|\mathbf{A}_k|^\top(|\mathbf{A}_k||\mathbf{z}| +
+    |\mathbf{b}|))_j}, the size of each unknown, the scale s_u of the
 unknowns and sigma_max), but by default the columns are not scaled,
 and columns of very different magnitude are hard for both steps: the
 bounded Step 1 may then fall back or not converge, and Step 2 may

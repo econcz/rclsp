@@ -1,7 +1,7 @@
 Package: rclsp
 Type: Package
 Title: A Modular Two-Step Convex Optimization Estimator for Ill-Posed Problems
-Version: 3.0.1
+Version: 3.1.0
 Authors@R: 
     c(
         person("Ilya", "Bolotov", email = "ilya.bolotov@vse.cz",
@@ -26,11 +26,12 @@ Depends:
 Imports: 
     stats,
     utils,
-    CVXR (>= 1.9.3)
+    CVXR (>= 1.9.3),
+    highs (>= 1.14)
 Suggests: 
     testthat (>= 3.1.7)
 Config/testthat/edition: 3
 URL: https://github.com/econcz/rclsp
 BugReports: https://github.com/econcz/rclsp/issues
 Roxygen: list(markdown = TRUE)
-Config/roxygen2/version: 8.0.0
+Config/roxygen2/version: 8.1.0
