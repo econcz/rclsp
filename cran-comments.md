@@ -9,6 +9,11 @@ in the PDF manual. They are now written as `\eqn{\ge}{>=}` and
 it. The NOTE on the possibly misspelled word "Bolotov" is a false
 positive: it is the author's surname in the reference in Description.
 
+The resubmission also writes the reference in the form "authors (year)
+<doi:...>", spells out NRMSE, keeps a long code span of the clsp() help page
+within the PDF page, and renames internal local variables called F and T
+(results unchanged).
+
 ## Submission
 
 This is a major update of rclsp (3.1.0; the version on CRAN is 2.0.1, and
