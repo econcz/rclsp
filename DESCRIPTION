@@ -10,14 +10,15 @@ Authors@R:
     )
 Description: Convex Least Squares Programming (CLSP) is a two-step estimator 
     for solving underdetermined, ill-posed, or structurally constrained 
-    least-squares problems (Bolotov, 2025, <doi:10.3390/math13213476>). It 
+    least-squares problems, see Bolotov (2025) <doi:10.3390/math13213476>. It 
     combines pseudoinverse-based estimation, optionally with bounds on the 
     unknowns and signed slack variables enforced by bounded-variable least 
     squares, with a verified convex-programming correction inspired by Lasso, 
     Ridge, and Elastic Net, and cross-validation of its weight. The package 
     also provides numerical stability analysis and CLSP-specific diagnostics, 
-    including partial R^2, normalized RMSE (NRMSE), Monte Carlo t-tests for 
-    mean NRMSE, and heuristic condition-number-based sensitivity bands.
+    including partial R^2, normalized root mean square error (NRMSE), Monte 
+    Carlo t-tests for mean NRMSE, and heuristic condition-number-based 
+    sensitivity bands.
 License: MIT + file LICENSE
 Encoding: UTF-8
 Language: en-US

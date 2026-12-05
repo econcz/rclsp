@@ -2120,24 +2120,24 @@ test_that("Step 2 checks every row of its result", {
 })
 
 test_that("Step 2 meets a small correction", {
-  # x + y = a, y + z = 1, t = T, x >= 0, a = 0.5 - 1.5e-6: the anchor
+  # x + y = a, y + z = 1, t = t_val, x >= 0, a = 0.5 - 1.5e-6: the anchor
   # misses row 1 by 1e-6 and is refused; the correction from zhat = (0, a,
-  # 1 - a, T) (the minimizer for every alpha) is ~1e-6, and with the rows
+  # 1 - a, t_val) (the minimizer for every alpha) is ~1e-6, and with the rows
   # divided by their terms (~1), OSQP saw coefficients of 1e-6 and
   # reported 'infeasible'; a row is now divided by at most s_d times its
   # largest coefficient
   C <- rbind(c(1, 1, 0, 0), c(0, 1, 1, 0), c(0, 0, 0, 1))
   a <- 0.5 - 1.5e-6
-  for (T in c(1, 1e4, 1e8))
+  for (t_val in c(1, 1e4, 1e8))
     for (alpha in c(0, 0.5, 1)) {
-      out <- .warns(clsp(C=C, b=c(a, 1, T), bounds=c(0, NA), alpha=alpha))
+      out <- .warns(clsp(C=C, b=c(a, 1, t_val), bounds=c(0, NA), alpha=alpha))
       m   <- out$value
-      tag <- paste(T, alpha)
+      tag <- paste(t_val, alpha)
       expect_true(m$status$final == "optimal" && length(out$msg) == 0L,
                   info=tag)
       expect_true(alpha < 1 || (m$status$solver == "OSQP" &&
                                 is.null(m$status$retry)), info=tag)
-      expect_true(.all_close(m$x, c(0, a, 1 - a, T), rtol=1e-12,
+      expect_true(.all_close(m$x, c(0, a, 1 - a, t_val), rtol=1e-12,
                              atol=1e-12), info=tag)
     }
 })

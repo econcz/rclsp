@@ -71,10 +71,10 @@ ANCHOR  <- "none (anchor feasible)"                    # status$solver
   best <- list(res=Inf, z=NULL)
   st   <- .states(lb, ub)
   for (i in seq_len(nrow(st))) {
-    s    <- st[i, ]
-    F    <- s == 0L & lb < ub
-    z    <- ifelse(s == 1L | lb == ub, lb, ifelse(s == 2L, ub, 0))
-    z[F] <- .lstsq(A[, F, drop=FALSE], b - A[, !F, drop=FALSE] %*% z[!F])
+    s     <- st[i, ]
+    fs    <- s == 0L & lb < ub
+    z     <- ifelse(s == 1L | lb == ub, lb, ifelse(s == 2L, ub, 0))
+    z[fs] <- .lstsq(A[, fs, drop=FALSE], b - A[, !fs, drop=FALSE] %*% z[!fs])
     if (all(z >= lb - 1e-12) && all(z <= ub + 1e-12)) {
       res <- sqrt(sum((b - A %*% z)^2))
       if (res < best$res) best <- list(res=res, z=z)
@@ -90,12 +90,12 @@ ANCHOR  <- "none (anchor feasible)"                    # status$solver
   best <- list(f=Inf, z=NULL)
   st   <- .states(lb, ub)
   for (i in seq_len(nrow(st))) {
-    F    <- st[i, ] == 0L
+    fs   <- st[i, ] == 0L
     z    <- ifelse(st[i, ] == 1L, lb, ifelse(st[i, ] == 2L, ub, 0))
-    if (any(F)) {
-      P    <- crossprod(U, A[, F, drop=FALSE])
-      z[F] <- z0[F] + .lstsq(P, crossprod(U, w - A[, !F, drop=FALSE] %*%
-                                             z[!F]) - P %*% z0[F])
+    if (any(fs)) {
+      P     <- crossprod(U, A[, fs, drop=FALSE])
+      z[fs] <- z0[fs] + .lstsq(P, crossprod(U, w - A[, !fs, drop=FALSE] %*%
+                                               z[!fs]) - P %*% z0[fs])
     }
     if (sqrt(sum((A %*% z - w)^2)) <= 1e-10 * max(1, sqrt(sum(w^2))) &&
         all(z >= lb - 1e-12) && all(z <= ub + 1e-12) &&

@@ -467,8 +467,9 @@ again.
 verification, \code{iteration_limit} passes or a failed verification
 switch, with a warning, to a bounded least-squares fallback solved by
 \pkg{CVXR} (CLARABEL), whose solution is verified in the same way
-(the Python package uses
-\code{scipy.optimize.lsq_linear(method = "bvls", tol = 1e-15)} here).
+(the Python package uses the function \code{lsq_linear()} from
+\code{scipy.optimize} here, with \code{method = "bvls"} and
+\code{tol = 1e-15}).
 If the fallback fails too, the last feasible point is kept with a
 warning.
 \item \strong{Refinement.} If \eqn{r > 1} and the problem has model

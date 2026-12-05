@@ -83,6 +83,13 @@ tables).
   tie tolerance of the smallest one, otherwise the α with the smallest mean
   RMSE; the former wording ("ties are resolved in favor of the largest valid
   α") also covered ties between other α, which are not resolved.
+* For the CRAN submission: the DESCRIPTION cites Bolotov (2025) in the form
+  `authors (year) <doi:...>` and writes out NRMSE; the reference to scipy's
+  `lsq_linear()` on the help page of `clsp()` is split into short code pieces,
+  so that it no longer runs off the page of the PDF manual; the local
+  variables `F` of the internal solvers and of the test helpers and `T` of a
+  test are renamed, so that they no longer mask the base variables `F` and `T`
+  (shortcuts for `FALSE` and `TRUE`; results unchanged).
 
 ## Fixed
 * The bounded first step releases a variable from its bound when its KKT

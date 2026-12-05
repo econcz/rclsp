@@ -1144,12 +1144,12 @@
   U        <- if (is.null(U)) diag(1, nrow=n_row) else U
   var      <- free & (lb < ub)                         # movable components
   # free set
-  F        <- var & (is.infinite(lb) | is.infinite(ub) |
+  fs       <- var & (is.infinite(lb) | is.infinite(ub) |
                      ((lb < 0) & (ub > 0)))
   z        <- ifelse(free, pmin(pmax(0, lb), ub), 0)
-  z        <- ifelse(var & !F, ifelse(abs(lb) <= abs(ub), lb, ub),
+  z        <- ifelse(var & !fs, ifelse(abs(lb) <= abs(ub), lb, ub),
                      z)                                # feasible start
-  fixed_at <- ifelse(free & !F, 1L, 0L)
+  fixed_at <- ifelse(free & !fs, 1L, 0L)
   eps      <- .Machine$double.eps
   # column lengths (range-safe) and their ratio to the longest column
   c_n      <- .col.norms(A)
@@ -1220,19 +1220,19 @@
   broke    <- FALSE
   k_rel    <- NA_integer_
   for (n_pass in seq_len(max(1L, iteration_limit))) {
-    # least-squares step on F, up to the first blocking bound
-    while (any(F)) {
+    # least-squares step on fs, up to the first blocking bound
+    while (any(fs)) {
       # refined once in the rows of A (.refine): the basis U mixes them
       # (with OpenBLAS, x_1 = 7.44 instead of 7.5 in a block of rows of 23
       # next to one of 8.2e14)
       zs     <- z
-      A_F    <- A[, F, drop=FALSE]
+      A_F    <- A[, fs, drop=FALSE]
       P_F    <- .pinv(crossprod(U, A_F))
-      zs[F]  <- as.numeric(.refine(A_F, b - A[, !F, drop=FALSE] %*% z[!F],
+      zs[fs] <- as.numeric(.refine(A_F, b - A[, !fs, drop=FALSE] %*% z[!fs],
                                    function(r) P_F %*% crossprod(U, r)))
       tb     <- t_b(zs)
-      lo     <- F & (zs < lb - tb)
-      hi     <- F & (zs > ub + tb)
+      lo     <- fs & (zs < lb - tb)
+      hi     <- fs & (zs > ub + tb)
       if (!any(lo | hi)) {
         # within tol_b of a bound: clipped; if the clip changes a row of
         # A·z by more than its rounding level, |a_ij|·|zs_j - bound| >
@@ -1240,11 +1240,11 @@
         # (3.0.1 left it free, the others off their optimum: rows x_1 = -1,
         # x_2 = 1, x_1 + x_2 = 0, x_3 = 1e8 and x >= 0 gave x_2 = 1
         # instead of 0.5)
-        d_z  <- pmax(pmax(lb - zs, zs - ub), 0)
-        out  <- F & (colSums(A_abs * rep(d_z, each=n_row) > e_r(zs)) > 0)
-        z[F] <- pmin(pmax(zs[F], lb[F]), ub[F])
+        d_z   <- pmax(pmax(lb - zs, zs - ub), 0)
+        out   <- fs & (colSums(A_abs * rep(d_z, each=n_row) > e_r(zs)) > 0)
+        z[fs] <- pmin(pmax(zs[fs], lb[fs]), ub[fs])
         if (!any(out)) break
-        F[out]        <- FALSE
+        fs[out]       <- FALSE
         fixed_at[out] <- n_pass
         next
       }
@@ -1253,23 +1253,23 @@
       t[hi]  <- (ub[hi] - z[hi]) / (zs[hi] - z[hi])
       t_min  <- max(0, min(t))
       hit    <- t <= t_min + tolerance                 # blocking bounds
-      z[F]   <- pmin(pmax(z[F] + t_min * (zs[F] - z[F]), lb[F]), ub[F])
+      z[fs]  <- pmin(pmax(z[fs] + t_min * (zs[fs] - z[fs]), lb[fs]), ub[fs])
       z[hit & lo]   <- lb[hit & lo]
       z[hit & hi]   <- ub[hit & hi]
-      F[hit]        <- FALSE
+      fs[hit]       <- FALSE
       fixed_at[hit] <- n_pass
     }
     # KKT conditions with the column-weighted gradient, else release the
     # largest violation above the rounding level
     g      <- g_w(z)
-    kkt    <- ifelse(var & !F & (z == lb), -g,
-              ifelse(var & !F & (z == ub),  g, -Inf))
+    kkt    <- ifelse(var & !fs & (z == lb), -g,
+              ifelse(var & !fs & (z == ub),  g, -Inf))
     f_z    <- f_j(z)
     if (!any(kkt > f_z)) {
       e_z    <- e_kkt(z, g)                            # full KKT check
       r_z    <- r_kkt(z, g)
       if (r_z <= 1)
-        return(list(z=matrix(z, ncol=1L), fixed=free & !F,
+        return(list(z=matrix(z, ncol=1L), fixed=free & !fs,
                     fixed_at=as.integer(fixed_at), status="converged",
                     kkt_error=e_z))
       reason <- sprintf(paste0("KKT error %.3e, %.3g times its ",
@@ -1278,16 +1278,16 @@
       break
     }
     k_rel           <- which.max(ifelse(kkt > f_z, kkt, -Inf))
-    F[k_rel]        <- TRUE
+    fs[k_rel]       <- TRUE
     fixed_at[k_rel] <- 0L
-    key             <- paste(c(as.integer(F), sprintf("%a", ifelse(F, 0, z))),
+    key             <- paste(c(as.integer(fs), sprintf("%a", ifelse(fs, 0, z))),
                              collapse=",")
     if (key %in% visited) {
       reason          <- "cycle"
-      F[k_rel]        <- FALSE                         # last feasible point
+      fs[k_rel]       <- FALSE                         # last feasible point
       fixed_at[k_rel] <- n_pass
       if (r_kkt(z, g) <= 1)                            # accepted as above
-        return(list(z=matrix(z, ncol=1L), fixed=free & !F,
+        return(list(z=matrix(z, ncol=1L), fixed=free & !fs,
                     fixed_at=as.integer(fixed_at), status="converged",
                     kkt_error=e_kkt(z, g)))
       broke           <- TRUE
@@ -1296,7 +1296,7 @@
     visited         <- c(visited, key)
   }
   if (!broke) {
-    F[k_rel]        <- FALSE                           # last feasible point
+    fs[k_rel]       <- FALSE                           # last feasible point
     fixed_at[k_rel] <- n_pass
   }
   e_z      <- e_kkt(z, g_w(z))
@@ -1334,7 +1334,7 @@
   warning(sprintf(paste0("Bounded least-squares active set did not converge ",
                          "(%s; CVXR BVLS: %s); the last feasible estimate is ",
                          "kept"), reason, out$error), call.=FALSE)
-  list(z=matrix(z, ncol=1L), fixed=free & !F, fixed_at=as.integer(fixed_at),
+  list(z=matrix(z, ncol=1L), fixed=free & !fs, fixed_at=as.integer(fixed_at),
        status=paste0("not converged: ", reason), kkt_error=e_z)
 }
 .bvls.fallback <- function(A, b, lb, ub, tolerance, U=NULL, s_x=NULL) {
@@ -1377,14 +1377,14 @@
   at_ub <- is.finite(ub) & (ub - x <= tol_x) & !at_lb
   x[at_lb] <- lb[at_lb]
   x[at_ub] <- ub[at_ub]
-  F     <- !(at_lb | at_ub)
-  if (any(F)) {                                        # exact free part
-    x_r    <- x
-    x_r[F] <- .lstsq(crossprod(U, A[, F, drop=FALSE]),
-                     crossprod(U, b - A[, !F, drop=FALSE] %*% x[!F]))
-    if (all(is.finite(x_r)) &&
-        all(x_r[F] >= lb[F] - tol_x[F]) && all(x_r[F] <= ub[F] + tol_x[F]))
-      x    <- pmin(pmax(x_r, lb), ub)
+  fs    <- !(at_lb | at_ub)                            # free set
+  if (any(fs)) {                                       # exact free part
+    x_r     <- x
+    x_r[fs] <- .lstsq(crossprod(U, A[, fs, drop=FALSE]),
+                      crossprod(U, b - A[, !fs, drop=FALSE] %*% x[!fs]))
+    if (all(is.finite(x_r)) && all(x_r[fs] >= lb[fs] - tol_x[fs]) &&
+        all(x_r[fs] <= ub[fs] + tol_x[fs]))
+      x     <- pmin(pmax(x_r, lb), ub)
   }
   list(x=x, active=ifelse(is.finite(lb) & x == lb, -1L,
                           ifelse(is.finite(ub) & x == ub, 1L, 0L)))
@@ -1459,23 +1459,23 @@
       if (key %in% seen) break
       seen  <- c(seen, key)
       rel_c <- length(seen) > 1L                       # after a release
-      # projection on F; a near-null direction of B[, F] (e.g. two almost
+      # projection on fs; a near-null direction of B[, fs] (e.g. two almost
       # equal columns) can move u_F far along it, so the objective is
       # checked as well
-      F      <- !(at_lb | at_ub)                       # free set
-      I      <- !F & (lb < ub)                         # sign conditions
+      fs     <- !(at_lb | at_ub)                       # free set
+      I      <- !fs & (lb < ub)                        # sign conditions
       u_p    <- ifelse(at_lb, lb, ifelse(at_ub, ub, u_s))
-      B_F    <- B[, F, drop=FALSE]
-      sv     <- .svd(B_F)                              # F may be empty
+      B_F    <- B[, fs, drop=FALSE]
+      sv     <- .svd(B_F)                              # fs may be empty
       k_F    <- sv$d > (max(dim(B_F)) * eps *
                         max(c(sv$d, 0)))               # cutoff of .pinv
       U_F    <- sv$u[, k_F, drop=FALSE]
       V_F    <- sv$v[, k_F, drop=FALSE]
       P_inv  <- t(t(V_F) / sv$d[k_F]) %*% t(U_F)
-      u_p[F] <- u0[F] + P_inv %*% (crossprod(U, w - A[, !F, drop=FALSE] %*%
-                                                u_p[!F]) - B_F %*% u0[F])
-      lo     <- F & (u_p < lb - tolerance)             # bound violated
-      hi     <- F & (u_p > ub + tolerance) & !lo
+      u_p[fs] <- u0[fs] + P_inv %*% (crossprod(U, w - A[, !fs, drop=FALSE] %*%
+                                                  u_p[!fs]) - B_F %*% u0[fs])
+      lo     <- fs & (u_p < lb - tolerance)            # bound violated
+      hi     <- fs & (u_p > ub + tolerance) & !lo
       if (rel_c && any(lo | hi)) {                     # fixed again
         at_lb <- at_lb | lo
         at_ub <- at_ub | hi
@@ -1488,7 +1488,7 @@
       # bound multipliers mu = h - G·t >= 0 (t: free equality multipliers)
       # within `tolerance`, after a release within the rounding level of
       # their terms |u - u0| + |B|'·|y|
-      y      <- crossprod(P_inv, u_p[F] - u0[F])       # u_F - u0_F = P'·y
+      y      <- crossprod(P_inv, u_p[fs] - u0[fs])     # u_F - u0_F = P'·y
       N      <- .null.space(t(U_F))                    # B_F'·N = 0
       s      <- ifelse(at_lb, 1, -1)[I]
       h      <- s * (u_p - u0 - as.numeric(crossprod(B, y)))[I]
